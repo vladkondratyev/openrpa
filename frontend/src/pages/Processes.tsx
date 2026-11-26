@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api, fmtTime, Process } from "../api";
 import { navigate } from "../App";
 import { RunDialog, usePolling } from "../components";
+import { DescribeDialog } from "./Templates";
 
 export default function Processes() {
   const { data, error, reload } = usePolling(() => api<Process[]>("/api/processes"), 0);
@@ -9,6 +10,21 @@ export default function Processes() {
   const [name, setName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [running, setRunning] = useState<Process | null>(null);
+  const [describe, setDescribe] = useState(false);
+
+  const importFile = async (file: File) => {
+    try {
+      const data = JSON.parse(await file.text());
+      const r = await api<{ id: number; errors: string[] }>("/api/processes/import", {
+        method: "POST",
+        json: { name: data.name || file.name.replace(/\.json$/, ""), description: data.description || "",
+                minutes_saved: data.minutes_saved || 0, definition: data.definition || data },
+      });
+      navigate(`/designer/${r.id}`);
+    } catch (e) {
+      alert(`Не удалось импортировать: ${(e as Error).message}`);
+    }
+  };
 
   const create = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,11 +50,20 @@ export default function Processes() {
     <div className="page">
       <header className="page-head">
         <h1>Процессы</h1>
+        <label className="button secondary">
+          Импорт JSON
+          <input type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && importFile(e.target.files[0])} />
+        </label>
+        <a className="button secondary" href="#/templates">Из шаблона</a>
+        <button className="secondary" onClick={() => setDescribe(true)}>✨ По описанию</button>
         <button onClick={() => setCreating(true)}>Новый процесс</button>
       </header>
       {error && <div className="error-box">{error}</div>}
       {data && data.length === 0 && (
-        <div className="empty">Процессов пока нет. Создайте первый и соберите его в дизайнере.</div>
+        <div className="empty">
+          Процессов пока нет. Возьмите готовый из <a href="#/templates">галереи шаблонов</a>, опишите задачу словами
+          (✨ По описанию) или соберите процесс в дизайнере.
+        </div>
       )}
       {data && data.length > 0 && (
         <table className="table">
@@ -47,6 +72,7 @@ export default function Processes() {
               <th>Название</th>
               <th>Описание</th>
               <th>Версия</th>
+              <th title="Экономия ручного труда за успешный запуск">Экономия</th>
               <th>Изменён</th>
               <th />
             </tr>
@@ -61,6 +87,7 @@ export default function Processes() {
                 </td>
                 <td className="muted">{p.description}</td>
                 <td>v{p.version}</td>
+                <td className="muted">{p.minutes_saved ? `${p.minutes_saved} мин` : "—"}</td>
                 <td>{fmtTime(p.updated_at)}</td>
                 <td className="actions">
                   <button className="secondary small" onClick={() => openRun(p)}>
@@ -99,6 +126,7 @@ export default function Processes() {
           </form>
         </div>
       )}
+      {describe && <DescribeDialog onClose={() => setDescribe(false)} />}
       {running && (
         <RunDialog
           processId={running.id}
