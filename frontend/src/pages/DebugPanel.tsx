@@ -4,7 +4,10 @@ import { parseValue, showValue } from "../components";
 
 export type DebugState = {
   id: string;
-  status: "running" | "paused" | "success" | "failed" | "cancelled";
+  status: "waiting" | "running" | "paused" | "success" | "failed" | "cancelled";
+  remote?: boolean;
+  robot?: string;
+  robot_online?: boolean;
   node: string | null;
   breakpoints: string[];
   variables: Record<string, unknown>;
@@ -33,7 +36,7 @@ type TestReport = {
   results: { name: string; passed: boolean; failures: string[]; status: string; error: string | null; coverage: number }[];
 };
 
-const STATUS: Record<string, string> = { running: "выполняется", paused: "пауза", success: "завершён успешно", failed: "ошибка", cancelled: "остановлен" };
+const STATUS: Record<string, string> = { waiting: "ждёт робота", running: "выполняется", paused: "пауза", success: "завершён успешно", failed: "ошибка", cancelled: "остановлен" };
 
 export function DebugPanel({
   processId, definition, breakpoints, onState, onClose, onSaveTest,
@@ -56,7 +59,13 @@ export function DebugPanel({
   const [watchResult, setWatchResult] = useState<string | null>(null);
   const [tab, setTab] = useState<"vars" | "logs">("vars");
   const startedWith = useRef<{ inputs: Record<string, unknown>; sandbox: Record<string, boolean> } | null>(null);
-  const live = state && (state.status === "running" || state.status === "paused");
+  const live = state && (state.status === "running" || state.status === "paused" || state.status === "waiting");
+  const [where, setWhere] = useState("");  // "" — сервер оркестратора, иначе имя робота
+  const [robots, setRobots] = useState<{ name: string; online: boolean; os: string; current_job_id: number | null }[]>([]);
+  useEffect(() => {
+    api<{ name: string; online: boolean; os: string; current_job_id: number | null }[]>("/api/robots")
+      .then((r) => setRobots(r.filter((x) => x.online))).catch(() => {});
+  }, []);
 
   const update = (s: DebugState) => {
     setState(s);
@@ -92,7 +101,7 @@ export function DebugPanel({
     const sandbox = { external, files };
     startedWith.current = { inputs: parsed as Record<string, unknown>, sandbox };
     try {
-      update(await api<DebugState>("/api/debug", { method: "POST", json: { definition: definition(), inputs: parsed, breakpoints, step, sandbox, process_id: processId } }));
+      update(await api<DebugState>("/api/debug", { method: "POST", json: { definition: definition(), inputs: parsed, breakpoints, step, sandbox, process_id: processId, robot: where || null } }));
     } catch (e) {
       setErr((e as Error).message);
     }
@@ -146,8 +155,15 @@ export function DebugPanel({
         <strong>🐞 Отладка</strong>
         {state && <span className={`badge status-${state.status === "paused" ? "queued" : state.status}`}>{STATUS[state.status]}{state.node && live ? ` · ${state.node}` : ""}</span>}
         <span className="spacer" />
+        {state?.remote && <span className="muted small">на роботе {state.robot}</span>}
         {!live && (
           <>
+            <select className="small" value={where} onChange={(e) => setWhere(e.target.value)} title="Где выполнять процесс под отладчиком">
+              <option value="">на сервере</option>
+              {robots.map((r) => (
+                <option key={r.name} value={r.name}>на роботе {r.name}{r.current_job_id ? " (занят)" : ""}</option>
+              ))}
+            </select>
             <label className="checkbox small" title="HTTP, почта, 1С, ИИ, web, desktop, очереди и т.п. не вызываются: блоки возвращают заглушки"><input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} /> Заглушки внешних систем</label>
             <label className="checkbox small" title="Перемещение, удаление и запись файлов не выполняются"><input type="checkbox" checked={files} onChange={(e) => setFiles(e.target.checked)} /> Не менять файлы</label>
             <label className="checkbox small"><input type="checkbox" checked={step} onChange={(e) => setStep(e.target.checked)} /> Пошагово с начала</label>
@@ -172,7 +188,10 @@ export function DebugPanel({
             <textarea className="code" rows={4} value={inputs} onChange={(e) => setInputs(e.target.value)} />
           </label>
           <p className="muted small">
-            Отладка идёт на сервере оркестратора. Точка останова — галочка в свойствах блока (красная точка на холсте).
+            {where
+              ? `Процесс выполнится на роботе ${where} — с его окнами, 1С, Citrix и сетевыми папками. Если робот занят, отладка начнётся после текущего запуска.`
+              : "Отладка идёт на сервере оркестратора. Для окон, 1С и Citrix выберите робота."}{" "}
+            Точка останова — галочка в свойствах блока (красная точка на холсте).
             Для блока можно задать свою заглушку: выход и значения переменных.
           </p>
         </div>

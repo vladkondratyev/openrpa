@@ -553,3 +553,44 @@ def test_saml_login_replay_and_unsigned(client, monkeypatch, tmp_path):
     stray = client.post("/api/auth/saml/acs", data={"SAMLResponse": _saml_response("_unknown", key_pem, cert_pem)},
                         headers={}, follow_redirects=False)
     assert stray.status_code == 401
+
+
+# ---------------------------------------------------------------- отладка на роботе
+def test_debug_on_robot(client, live_server):
+    from rpa_robot.agent import Agent
+    agent = Agent(live_server, "dbg-robot", ["dbg"], token="test-token", poll_interval=0.2)
+    threading.Thread(target=agent.run_forever, daemon=True).start()
+    assert _wait(lambda: any(r["name"] == "dbg-robot" and r["online"] for r in client.get("/api/robots").json()), 10)
+    try:
+        r = client.post("/api/debug", json={"definition": CALC, "inputs": {"n": 5}, "breakpoints": ["a"],
+                                            "robot": "dbg-robot"})
+        assert r.status_code == 201, r.text
+        sid = r.json()["id"]
+        assert r.json()["remote"] is True
+
+        def state():
+            return client.get(f"/api/debug/{sid}").json()
+        assert _wait(lambda: state()["status"] == "paused" and state()["node"] == "a", 15), state()
+        st = state()
+        assert st["variables"]["n"] == 5 and st["robot"] == "dbg-robot"
+        ev = client.post(f"/api/debug/{sid}/eval", json={"expression": "n * 10"}).json()
+        assert ev == {"id": ev.get("id"), "ok": True, "value": 50}
+        assert client.post(f"/api/debug/{sid}/variables", json={"name": "n", "value": 7}).status_code == 200
+        client.post(f"/api/debug/{sid}/command", json={"action": "continue"})
+        assert _wait(lambda: state()["status"] == "success", 15), state()
+        fin = state()
+        assert fin["outputs"] == {"x": 14}  # переменную поменяли на паузе
+        assert [t["node"] for t in fin["trace"]][:2] == ["s", "a"]
+        job = client.get(f"/api/jobs/{fin['job_id']}").json()
+        assert job["source"] == "debug" and job["executed_by"] == "dbg-robot"
+    finally:
+        agent.stop_event.set()
+
+
+def test_debug_on_robot_permissions(client):
+    client.post("/api/users", json={"username": "dbg-op", "password": "pass-12345", "role": "operator"})
+    tok = client.post("/api/auth/login", json={"username": "dbg-op", "password": "pass-12345"}, headers={}).json()["token"]
+    r = client.post("/api/debug", json={"definition": CALC, "robot": "dbg-robot"},
+                    headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code == 403
+    assert client.post("/api/debug", json={"definition": CALC, "robot": "no-such-robot"}).status_code == 404

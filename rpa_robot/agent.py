@@ -85,6 +85,11 @@ class Agent:
         self.current_job, self.current_ctx = job_id, ctx
         sender.on_cancel = ctx.cancel_event.set
         sender.start()
+        bridge = None
+        debug = (job.get("definition") or {}).get("debug")
+        if debug:  # отладка прямо на роботе: точки останова и команды — из дизайнера через оркестратор
+            bridge = DebugBridge(self.http, debug, ctx)
+            bridge.start()
         try:
             result = run_process(job["definition"], job.get("inputs") or {}, ctx)
         except Exception as exc:  # движок не должен падать, но страхуемся
@@ -92,6 +97,8 @@ class Agent:
             from rpa_engine.runner import RunResult
             result = RunResult(status="failed", error=f"Сбой движка: {exc}")
         finally:
+            if bridge is not None:
+                bridge.stop()
             sender.close()
         for attempt in range(10):
             try:
@@ -105,6 +112,74 @@ class Agent:
                 time.sleep(min(30, 2 ** attempt))
         self.current_job, self.current_ctx = None, None
         log.info("Запуск #%s завершён: %s", job_id, result.status)
+
+
+class DebugBridge(threading.Thread):
+    """Связь отладчика на роботе с дизайнером: состояние → оркестратор, команды ← оркестратор."""
+
+    def __init__(self, http: httpx.Client, debug: Dict[str, Any], ctx: Context) -> None:
+        super().__init__(daemon=True, name="debug-bridge")
+        from rpa_engine.debug import Debugger
+
+        self.http, self.sid = http, debug["session"]
+        self.dbg = Debugger(set(debug.get("breakpoints") or []), bool(debug.get("step")))
+        ctx.debugger = self.dbg
+        ctx.sandbox = dict(debug.get("sandbox") or {})
+        ctx.mocks = dict(debug.get("mocks") or {})
+        self.ctx = ctx
+        self.results: List[Dict[str, Any]] = []
+        self.done = threading.Event()
+
+    def _state(self, final: bool = False) -> Dict[str, Any]:
+        d = self.dbg
+        try:
+            variables = d.variables()
+        except RuntimeError:  # движок как раз меняет переменные — пришлём в следующий раз
+            variables = {}
+        return {"state": "finished" if final else d.state, "node": d.current, "variables": variables,
+                "trace": d.trace[-300:], "breakpoints": sorted(d.breakpoints),
+                "selector_fixes": list(getattr(self.ctx, "selector_fixes", []) or []), "results": self.results}
+
+    def _handle(self, cmd: Dict[str, Any]) -> None:
+        action, cid = cmd.get("action"), cmd.get("id")
+        res: Dict[str, Any] = {"id": cid, "ok": True}
+        try:
+            if "breakpoints" in cmd:
+                self.dbg.breakpoints = set(cmd["breakpoints"] or [])
+            if action in ("continue", "step", "stop"):
+                self.dbg.command(action)
+                self.dbg.wait_running()
+                self.dbg.wait_paused(timeout=0.5)  # ответ — уже с новым местом паузы
+            elif action == "eval":
+                res["value"] = self.dbg.evaluate(str(cmd.get("expression") or ""))
+            elif action == "set_var":
+                self.dbg.set_variable(str(cmd["name"]), cmd.get("value"))
+        except Exception as exc:
+            res = {"id": cid, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
+        self.results.append(res)
+
+    def run(self) -> None:
+        delay = 0.5
+        while not self.done.is_set():
+            try:
+                r = self.http.post(f"/api/agent/debug/{self.sid}/sync", params={"wait": 1.0}, json=self._state())
+                r.raise_for_status()
+                self.results = []
+                for cmd in r.json().get("commands") or []:
+                    self._handle(cmd)
+                delay = 0.5
+            except Exception as exc:
+                log.warning("Отладка: нет связи с оркестратором (%s)", exc)
+                self.done.wait(delay)
+                delay = min(delay * 2, 10)
+
+    def stop(self) -> None:
+        self.dbg.finish()
+        self.done.set()
+        try:
+            self.http.post(f"/api/agent/debug/{self.sid}/sync", params={"wait": 0}, json=self._state(final=True))
+        except Exception:
+            pass
 
 
 class OrchestratorClient:

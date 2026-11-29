@@ -190,8 +190,11 @@ def runtime(db: Session, definition: Dict[str, Any], audit_job: Optional[int] = 
 
 
 def job_payload(db: Session, job: Job) -> Dict[str, Any]:
+    debug = (job.definition or {}).get("debug") or {}
+    lenient = bool((debug.get("sandbox") or {}).get("external"))  # отладка с заглушками: секреты не обязательны
     try:
-        secrets, config = runtime(db, job.definition or {}, job.id, job.executed_by or "")
+        secrets, config = runtime(db, job.definition or {}, job.id, job.executed_by or "",
+                                  problems=[] if lenient else None)
     except Exception as exc:  # например, Vault недоступен: запуск падает с понятной причиной
         finish_job(db, job, "failed", f"Не удалось получить секреты: {exc}")
         raise

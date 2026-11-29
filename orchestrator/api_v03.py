@@ -36,6 +36,10 @@ from .security import ADMIN, Principal as _P, current as _current
 
 
 def SERVER_RUN(who: _P = _Depends(_current)) -> _P:  # noqa: N802
+    return _server_check(who)
+
+
+def _server_check(who: _P) -> _P:
     mode = _os.environ.get("RPA_SERVER_DEBUG", "admin").strip().lower()
     if mode == "off":
         raise HTTPException(403, "Отладка на сервере выключена (RPA_SERVER_DEBUG=off)")
@@ -91,21 +95,40 @@ class DebugIn(BaseModel):
     sandbox: Dict[str, bool] = {"external": True, "files": False}
     mocks: Dict[str, Dict[str, Any]] = {}
     process_id: Optional[int] = None
+    robot: Optional[str] = None  # имя робота — отладка прямо на нём; пусто — на сервере оркестратора
 
 
 def _gc_sessions() -> None:
     for sid, s in list(SESSIONS.items()):
         if s.result is not None and time.time() - s.created > SESSION_TTL:
             SESSIONS.pop(sid, None)
+        elif getattr(s, "remote", False) and time.time() - s.created > 4 * SESSION_TTL:
+            SESSIONS.pop(sid, None)
+
+
+def _debug_access(who: Principal, remote: bool) -> None:
+    if remote:  # на роботе — как обычный запуск процесса: разработчик и выше
+        if not who.can("developer"):
+            raise HTTPException(403, "Отладка на роботе доступна разработчикам и администраторам")
+    else:
+        _server_check(who)
 
 
 @router.post("/api/debug", status_code=201)
-def debug_start(body: DebugIn, db: Session = Depends(get_session), who: Principal = Depends(SERVER_RUN)) -> Dict[str, Any]:
-    """Запуск процесса под отладчиком на сервере оркестратора."""
+def debug_start(body: DebugIn, db: Session = Depends(get_session), who: Principal = Depends(_current)) -> Dict[str, Any]:
+    """Запуск процесса под отладчиком: на сервере оркестратора или прямо на роботе (body.robot)."""
+    _debug_access(who, bool(body.robot))
     errors = validate(body.definition)
     if errors:
         raise HTTPException(422, {"message": "Процесс содержит ошибки", "errors": errors})
     _gc_sessions()
+    if body.robot:
+        from . import remote_debug
+        rs = remote_debug.start(db, who, body)
+        SESSIONS[rs.id] = rs
+        audit(db, who, "process.debug", "process", body.process_id or "", {"session": rs.id, "robot": body.robot,
+                                                                          "job": rs.job_id})
+        return rs.out()
     problems: List[str] = []
     lenient = bool((body.sandbox or {}).get("external"))  # с заглушками секреты внешних систем не обязательны
     try:
@@ -142,15 +165,16 @@ def debug_start(body: DebugIn, db: Session = Depends(get_session), who: Principa
     return s.out()
 
 
-def _session(sid: str, who: Principal) -> DebugSession:
+def _session(sid: str, who: Principal) -> Any:
     s = SESSIONS.get(sid)
     if s is None or (s.user != who.username and not who.can("admin")):
         raise HTTPException(404, "Сессия отладки не найдена или истекла")
+    _debug_access(who, getattr(s, "remote", False))
     return s
 
 
 @router.get("/api/debug/{sid}")
-def debug_state(sid: str, after: int = 0, who: Principal = Depends(SERVER_RUN)) -> Dict[str, Any]:
+def debug_state(sid: str, after: int = 0, who: Principal = Depends(_current)) -> Dict[str, Any]:
     return _session(sid, who).out(after)
 
 
@@ -160,8 +184,23 @@ class DebugCommandIn(BaseModel):
 
 
 @router.post("/api/debug/{sid}/command")
-def debug_command(sid: str, body: DebugCommandIn, who: Principal = Depends(SERVER_RUN)) -> Dict[str, Any]:
+def debug_command(sid: str, body: DebugCommandIn, who: Principal = Depends(_current),
+                  db: Session = Depends(get_session)) -> Dict[str, Any]:
     s = _session(sid, who)
+    if getattr(s, "remote", False):
+        if body.action not in ("continue", "step", "stop", "breakpoints"):
+            raise HTTPException(422, "Команда: continue, step, stop или breakpoints")
+        if body.action == "stop":
+            j = db.get(Job, s.job_id)
+            if j is not None and j.status == "queued":  # робот ещё не взял — просто отменяем запуск
+                j.status, j.finished_at, j.error = "cancelled", utcnow(), "Отладка остановлена до начала"
+                db.commit()
+                return s.out()
+        cmd = {"action": body.action}
+        if body.breakpoints is not None:
+            cmd["breakpoints"] = body.breakpoints
+        s.send(cmd, wait=True, timeout=5)
+        return s.out()
     if body.breakpoints is not None:
         s.debugger.breakpoints = set(body.breakpoints)
     if body.action != "breakpoints":
@@ -183,8 +222,11 @@ class EvalIn(BaseModel):
 
 
 @router.post("/api/debug/{sid}/eval")
-def debug_eval(sid: str, body: EvalIn, who: Principal = Depends(SERVER_RUN)) -> Dict[str, Any]:
+def debug_eval(sid: str, body: EvalIn, who: Principal = Depends(_current)) -> Dict[str, Any]:
     s = _session(sid, who)
+    if getattr(s, "remote", False):
+        r = s.send({"action": "eval", "expression": body.expression})
+        return r if r is not None else {"ok": False, "error": "Робот не ответил — процесс ещё не на паузе или связь потеряна"}
     try:
         return {"ok": True, "value": s.debugger.evaluate(body.expression)}
     except Exception as exc:
@@ -197,8 +239,13 @@ class SetVarIn(BaseModel):
 
 
 @router.post("/api/debug/{sid}/variables")
-def debug_set_var(sid: str, body: SetVarIn, who: Principal = Depends(SERVER_RUN)) -> Dict[str, Any]:
+def debug_set_var(sid: str, body: SetVarIn, who: Principal = Depends(_current)) -> Dict[str, Any]:
     s = _session(sid, who)
+    if getattr(s, "remote", False):
+        r = s.send({"action": "set_var", "name": body.name, "value": body.value})
+        if r is None or not r.get("ok"):
+            raise HTTPException(409, (r or {}).get("error") or "Робот не ответил")
+        return s.out()
     try:
         s.debugger.set_variable(body.name, body.value)
     except RuntimeError as exc:
