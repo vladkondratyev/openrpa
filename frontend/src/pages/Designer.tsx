@@ -771,6 +771,26 @@ function ProcessSettings({ proc, meta, onChange, tests }: { proc: Process; meta:
         Если элемент на странице или в окне не найден, робот подберёт похожий (по id, имени, тексту и подписи блока, при
         необходимости — с помощью модели ИИ), продолжит работу и предложит исправление здесь, в дизайнере.
       </p>
+      <label className="field">
+        <span>Видеозапись запусков</span>
+        <select value={meta.settings?.record_video || "off"}
+                onChange={(e) => onChange(proc, { ...meta, settings: { ...meta.settings, record_video: e.target.value as "off" | "on_failure" | "always" } })}>
+          <option value="off">не записывать</option>
+          <option value="on_failure">только неудачные запуски</option>
+          <option value="always">все запуски</option>
+        </select>
+      </label>
+      {(meta.settings?.record_video || "off") !== "off" && (
+        <label className="field checkbox">
+          <input type="checkbox" checked={!!meta.settings?.record_screen}
+                 onChange={(e) => onChange(proc, { ...meta, settings: { ...meta.settings, record_screen: e.target.checked } })} />
+          <span>Записывать весь экран (окна, Citrix, RDP)</span>
+        </label>
+      )}
+      <p className="muted small">
+        Браузер робота записывается всегда, когда запись включена; экран — через ffmpeg на машине робота.
+        Видео появится в карточке запуска.
+      </p>
       {tests}
       <Versions proc={proc} />
       <h4>Подсказки</h4>

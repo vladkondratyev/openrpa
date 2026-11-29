@@ -248,3 +248,61 @@ def test_mcp_end_to_end_stdio_with_robot(client, live_server):
         agent.stop_event.set()
         bridge.stdin.close()
         bridge.wait(timeout=10)
+
+
+# ---------------------------------------------------------------- видеозапись
+def _web_proc(record, fail):
+    nodes = [{"id": "s", "type": "core.start", "params": {}},
+             {"id": "o", "type": "web.open", "params": {"headless": True,
+                                                         "url": "data:text/html,<h1 style='font-size:80px'>GebRPA</h1>"}},
+             {"id": "w", "type": "core.delay", "params": {"seconds": 0.6}},
+             {"id": "c", "type": "web.close", "params": {}},
+             {"id": "f", "type": "core.fail", "params": {"message": "проверка записи"}} if fail else
+             {"id": "f", "type": "core.end", "params": {}}]
+    edges = [{"source": a, "sourceHandle": "out", "target": b} for a, b in (("s", "o"), ("o", "w"), ("w", "c"), ("c", "f"))]
+    if fail:
+        nodes.append({"id": "e", "type": "core.end", "params": {}})
+    return {"settings": {"record_video": record}, "nodes": nodes, "edges": edges}
+
+
+@pytest.mark.parametrize("record,fail,expect", [("always", False, True), ("on_failure", False, False),
+                                                 ("on_failure", True, True), ("off", True, False)])
+def test_run_video(record, fail, expect):
+    pytest.importorskip("playwright")
+    from rpa_engine import Context, run_process
+    got = []
+    ctx = Context(artifact=lambda name, data, ctype, node: got.append((name, data, ctype, node)))
+    res = run_process(_web_proc(record, fail), None, ctx)
+    assert res.status == ("failed" if fail else "success"), res.error
+    videos = [g for g in got if g[2].startswith("video/")]
+    if expect:
+        assert len(videos) == 1 and videos[0][0] == "browser-1.webm"
+        assert videos[0][1][:4] == b"\x1a\x45\xdf\xa3" and len(videos[0][1]) > 1000  # WebM (EBML)
+        assert videos[0][3] == "c"  # привязано к блоку, где закрыт браузер
+    else:
+        assert not videos
+    assert "_recordings" not in ctx.resources
+
+
+def test_screen_command_per_platform(monkeypatch):
+    from pathlib import Path
+    from rpa_engine import recording
+    monkeypatch.setattr(recording, "_mac_screen_index", lambda ff: "3")
+    win = recording.screen_command("ffmpeg", Path("o.mp4"), "win32")
+    assert win[win.index("-f") + 1] == "gdigrab" and "desktop" in win
+    mac = recording.screen_command("ffmpeg", Path("o.mp4"), "darwin")
+    assert "avfoundation" in mac and "3:none" in mac
+    lin = recording.screen_command("ffmpeg", Path("o.mp4"), "linux", display=":99")
+    assert "x11grab" in lin and ":99" in lin and lin[-1] == "o.mp4"
+
+
+def test_screen_recording_without_ffmpeg_is_a_warning(monkeypatch):
+    from rpa_engine import Context, recording, run_process
+    monkeypatch.setattr(recording, "ffmpeg_path", lambda: None)
+    logs = []
+    ctx = Context(log=lambda level, msg, node: logs.append((level, msg)))
+    d = {"settings": {"record_video": "always", "record_screen": True},
+         "nodes": [{"id": "s", "type": "core.start", "params": {}}, {"id": "e", "type": "core.end", "params": {}}],
+         "edges": [{"source": "s", "sourceHandle": "out", "target": "e"}]}
+    assert run_process(d, None, ctx).status == "success"
+    assert any("ffmpeg не найден" in m for _, m in logs)

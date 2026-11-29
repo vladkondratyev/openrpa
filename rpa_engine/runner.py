@@ -23,7 +23,7 @@ import traceback
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
-from . import sandbox
+from . import recording, sandbox
 from .context import Cancelled, Context
 from .registry import get_block
 
@@ -110,6 +110,13 @@ def run_process(
 
     ctx = ctx or Context()
     ctx.settings = dict(definition.get("settings") or {}, **(ctx.settings or {}))
+    recording.start_screen(ctx)
+    result = _run(definition, inputs, ctx)
+    recording.finalize(ctx, result.status)  # видео — к запуску (по настройке record_video) или в корзину
+    return result
+
+
+def _run(definition: Dict[str, Any], inputs: Optional[Dict[str, Any]], ctx: Context) -> RunResult:
     for var in definition.get("variables") or []:
         name = var.get("name")
         if name and name not in ctx.vars:

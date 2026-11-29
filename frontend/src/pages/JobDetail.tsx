@@ -119,10 +119,21 @@ export default function JobDetail({ jobId }: { jobId: number }) {
         </section>
       )}
 
-      {artifacts.length > 0 && (
+      {artifacts.some((a) => a.content_type.startsWith("video/")) && (
+        <section>
+          <h3>Видеозапись</h3>
+          <div className="videos">
+            {artifacts.filter((a) => a.content_type.startsWith("video/")).map((a) => <ArtifactVideo key={a.id} a={a} />)}
+          </div>
+        </section>
+      )}
+
+      {artifacts.some((a) => !a.content_type.startsWith("video/")) && (
         <section>
           <h3>Скриншоты и файлы</h3>
-          <div className="artifacts">{artifacts.map((a) => <ArtifactThumb key={a.id} a={a} />)}</div>
+          <div className="artifacts">
+            {artifacts.filter((a) => !a.content_type.startsWith("video/")).map((a) => <ArtifactThumb key={a.id} a={a} />)}
+          </div>
         </section>
       )}
 
@@ -146,6 +157,25 @@ export default function JobDetail({ jobId }: { jobId: number }) {
         </div>
       </section>
     </div>
+  );
+}
+
+function ArtifactVideo({ a }: { a: ArtifactInfo }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    let u: string | null = null;
+    fetchBlob(`/api/artifacts/${a.id}`).then((x) => setUrl((u = x))).catch(() => {});
+    return () => {
+      if (u) URL.revokeObjectURL(u);
+    };
+  }, [a.id]);
+  return (
+    <figure className="video">
+      {url ? <video src={url} controls preload="metadata" /> : <div className="file">загрузка…</div>}
+      <figcaption className="muted small">
+        {a.name}{a.node_id ? ` · блок ${a.node_id}` : ""} · {url && <a href={url} download={a.name}>скачать</a>}
+      </figcaption>
+    </figure>
   );
 }
 

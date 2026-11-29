@@ -34,7 +34,7 @@ export type Definition = {
   outputs: string[];
   nodes: ProcessNode[];
   edges: ProcessEdge[];
-  settings?: { self_healing?: boolean; heal_after_seconds?: number };
+  settings?: { self_healing?: boolean; heal_after_seconds?: number; record_video?: "off" | "on_failure" | "always"; record_screen?: boolean };
   tests?: import("./pages/DebugPanel").TestCase[];
 };
 

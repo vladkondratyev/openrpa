@@ -89,7 +89,9 @@ def open_browser(ctx: Context, p: P) -> None:
     except Exception:
         pw.stop()
         raise
-    context = browser.new_context(accept_downloads=True)
+    from .. import recording
+
+    context = browser.new_context(accept_downloads=True, **recording.browser_context_options(ctx))
     page = context.new_page()
     entry = {"pw": pw, "browser": browser, "context": context, "page": page}
     ctx.resources["web"] = entry
@@ -99,6 +101,7 @@ def open_browser(ctx: Context, p: P) -> None:
             return  # уже закрыт блоком «Закрыть браузер»
         ctx.resources.pop("web", None)
         try:
+            recording.collect_browser(ctx, context)  # видео дописывается при закрытии контекста
             browser.close()
         finally:
             pw.stop()
@@ -276,7 +279,10 @@ def screenshot(ctx: Context, p: P) -> None:
 def close(ctx: Context, p: P) -> None:
     web = ctx.resources.pop("web", None)
     if web:
+        from .. import recording
+
         try:
+            recording.collect_browser(ctx, web["context"])
             web["browser"].close()
         finally:
             web["pw"].stop()

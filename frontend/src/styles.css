@@ -146,6 +146,10 @@ pre.json { background: var(--surface); border: 1px solid var(--border); border-r
 .lvl-warning .log-msg { color: #fbbf24; }
 .lvl-error .log-msg { color: #f87171; }
 .artifacts { display: flex; flex-wrap: wrap; gap: 12px; }
+.videos { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 14px; }
+.video { margin: 0; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px; }
+.video video { width: 100%; border-radius: 4px; background: #000; display: block; aspect-ratio: 16 / 9; }
+.video figcaption { margin-top: 4px; }
 .artifact { width: 220px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 6px; color: var(--text); }
 .artifact:hover { border-color: var(--accent); text-decoration: none; }
 .artifact img { width: 100%; height: 130px; object-fit: cover; object-position: top; border-radius: 4px; display: block; }
