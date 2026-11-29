@@ -9,7 +9,7 @@
 Визуальный дизайнер с отладчиком · 129 готовых блоков · 43 шаблона (30 для банка) · задачи сотрудникам · триггеры · свой OCR ·
 YandexGPT, GigaChat, Claude и локальные модели · Citrix и десктоп · очереди · аналитика ROI · бесплатно, MIT
 
-[Сайт](https://rpa.qso-log.ru) · [Скачать 0.3.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://gebrpa.ru) · [Скачать 0.3.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
