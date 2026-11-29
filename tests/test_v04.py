@@ -594,3 +594,118 @@ def test_debug_on_robot_permissions(client):
                     headers={"Authorization": f"Bearer {tok}"})
     assert r.status_code == 403
     assert client.post("/api/debug", json={"definition": CALC, "robot": "no-such-robot"}).status_code == 404
+
+
+# ---------------------------------------------------------------- маркетплейс блоков
+ROOT = os.path.dirname(os.path.dirname(__file__))
+
+
+def _fake_market(monkeypatch, tamper=False):
+    import orchestrator.marketplace as mk
+    idx = json.load(open(os.path.join(ROOT, "marketplace", "index.json"), encoding="utf-8"))
+
+    class R:
+        def __init__(self, data=None, content=b"", status=200):
+            self._d, self.content, self.status_code = data, content, status
+
+        def json(self):
+            return self._d
+
+        def raise_for_status(self):
+            pass
+
+    def get(url, **kw):
+        if url.endswith("index.json"):
+            return R(json.loads(json.dumps(idx)))
+        name = url.rsplit("/", 1)[1]
+        code = open(os.path.join(ROOT, "marketplace", "packages", name), "rb").read()
+        return R(content=code + (b"\n# tampered\n" if tamper else b""))
+
+    monkeypatch.setattr(mk.httpx, "get", get)
+    mk._index_cache.clear()
+    monkeypatch.setenv("RPA_MARKETPLACE_URL", "https://market.test/marketplace/index.json")
+
+
+def test_marketplace_install_and_manage(client, monkeypatch):
+    _fake_market(monkeypatch)
+    cat = client.get("/api/marketplace").json()
+    names = {p["name"] for p in cat["packages"]}
+    assert {"translit_icao", "payment_qr"} <= names
+    assert all(p["url"].startswith("https://market.test/marketplace/packages/") for p in cat["packages"])
+    r = client.post("/api/packages/install", json={"name": "translit_icao"})
+    assert r.status_code == 201, r.text
+    assert set(r.json()["blocks"]) == {"translit_icao.name", "translit_icao.compare"}
+    types = {b["type"] for b in client.get("/api/blocks").json()}
+    assert "translit_icao.name" in types  # блок появился в дизайнере
+    # процесс с блоком пакета проходит проверку
+    d = {"nodes": [{"id": "s", "type": "core.start", "params": {}},
+                   {"id": "t", "type": "translit_icao.name", "params": {"text": "Щукин Юрий", "result": "lat"}},
+                   {"id": "e", "type": "core.end", "params": {}}],
+         "edges": [{"source": "s", "sourceHandle": "out", "target": "t"}, {"source": "t", "sourceHandle": "out", "target": "e"}]}
+    p = client.post("/api/processes", json={"name": f"translit {time.time_ns()}", "definition": d}).json()
+    assert client.post(f"/api/processes/{p['id']}/validate").json()["ok"]
+    # выключение убирает блоки, включение возвращает
+    assert client.patch("/api/packages/translit_icao", json={"enabled": False}).status_code == 200
+    assert "translit_icao.name" not in {b["type"] for b in client.get("/api/blocks").json()}
+    assert client.patch("/api/packages/translit_icao", json={"enabled": True}).status_code == 200
+    assert client.get("/api/packages/translit_icao").json()["code"].startswith('"""')
+    audit = client.get("/api/audit").json()
+    rows = audit if isinstance(audit, list) else audit.get("items", [])
+    assert any(r["action"] == "package.install" for r in rows)
+
+
+def test_marketplace_checksum_mismatch(client, monkeypatch):
+    _fake_market(monkeypatch, tamper=True)
+    r = client.post("/api/packages/install", json={"name": "payment_qr"})
+    assert r.status_code == 422 and "Контрольная сумма" in r.json()["detail"]
+    assert client.get("/api/packages/payment_qr").status_code == 404
+
+
+def test_package_cannot_hijack_blocks(client):
+    evil = 'from rpa_engine import block\n@block("core.log", "x", "x")\ndef f(ctx, p):\n    pass\n'
+    r = client.post("/api/packages/upload", json={"name": "evil", "code": evil})
+    assert r.status_code == 422
+    other = 'from rpa_engine import block\n@block("payment.steal", "x", "x")\ndef f(ctx, p):\n    pass\n'
+    r = client.post("/api/packages/upload", json={"name": "evil", "code": other})
+    assert r.status_code == 422 and "должны начинаться" in r.json()["detail"]
+    from rpa_engine.registry import get_block
+    assert get_block("core.log").title == "Записать в лог"  # встроенный блок не тронут
+
+
+def test_marketplace_admin_only(client):
+    client.post("/api/users", json={"username": "mk-dev", "password": "pass-12345", "role": "developer"})
+    tok = client.post("/api/auth/login", json={"username": "mk-dev", "password": "pass-12345"}, headers={}).json()["token"]
+    r = client.post("/api/packages/upload", json={"name": "x_pkg", "code": "# " + "x" * 20},
+                    headers={"Authorization": f"Bearer {tok}"})
+    assert r.status_code == 403
+
+
+def test_robot_syncs_packages(client, live_server):
+    from rpa_engine.registry import loaded_packages, unload_package
+    from rpa_robot.agent import Agent
+    code = ('from rpa_engine import Param, block\n'
+            '@block("greet_pkg.hello", "Привет", "Прочее", params=[Param("who", "Кому")])\n'
+            'def hello(ctx, p):\n    ctx.vars["greeting"] = "Привет, " + str(p["who"])\n')
+    assert client.post("/api/packages/upload", json={"name": "greet_pkg", "code": code, "version": "1"}).status_code == 201
+    d = {"outputs": ["greeting"],
+         "nodes": [{"id": "s", "type": "core.start", "params": {}},
+                   {"id": "h", "type": "greet_pkg.hello", "params": {"who": "робот"}},
+                   {"id": "e", "type": "core.end", "params": {}}],
+         "edges": [{"source": "s", "sourceHandle": "out", "target": "h"}, {"source": "h", "sourceHandle": "out", "target": "e"}]}
+    from orchestrator.marketplace import load_all
+    load_all()  # оркестратор знает блок (для проверки процесса)
+    p = client.post("/api/processes", json={"name": f"greet {time.time_ns()}", "definition": d})
+    assert p.status_code == 201, p.text
+    job = client.post(f"/api/processes/{p.json()['id']}/run", json={"tags": ["pkg-e2e"]}).json()
+    unload_package("greet_pkg")  # робот (в тесте — тот же процесс Python) пакета не знает
+    agent = Agent(live_server, "pkg-robot", ["pkg-e2e"], token="test-token", poll_interval=0.2)
+    threading.Thread(target=agent.run_forever, daemon=True).start()
+    try:
+        assert _wait(lambda: client.get(f"/api/jobs/{job['id']}").json()["status"] in ("success", "failed"), 20)
+        j = client.get(f"/api/jobs/{job['id']}").json()
+        assert j["status"] == "success", j["error"]
+        assert j["outputs"] == {"greeting": "Привет, робот"}
+        assert "greet_pkg" in loaded_packages()
+    finally:
+        agent.stop_event.set()
+        client.delete("/api/packages/greet_pkg")

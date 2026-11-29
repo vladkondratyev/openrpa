@@ -7,6 +7,7 @@ import Designer from "./pages/Designer";
 import JobDetail from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
 import Models from "./pages/Models";
+import Marketplace from "./pages/Marketplace";
 import OcrTemplates from "./pages/OcrTemplates";
 import Processes from "./pages/Processes";
 import Queues from "./pages/Queues";
@@ -58,6 +59,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     items: [
       { href: "#/ocr", label: "OCR-шаблоны", match: ["#/ocr"], role: "developer" },
       { href: "#/models", label: "Модели ИИ", match: ["#/models"], role: "viewer" },
+      { href: "#/marketplace", label: "Маркетплейс блоков", match: ["#/marketplace"], role: "viewer" },
       { href: "#/secrets", label: "Секреты", match: ["#/secrets"], role: "developer" },
       { href: "#/users", label: "Пользователи", match: ["#/users"], role: "admin" },
       { href: "#/audit", label: "Аудит", match: ["#/audit"], role: "admin" },
@@ -118,6 +120,7 @@ export default function App() {
   else if (parts[0] === "secrets") page = <Secrets />;
   else if (parts[0] === "models") page = <Models me={me} />;
   else if (parts[0] === "ocr") page = <OcrTemplates />;
+  else if (parts[0] === "marketplace") page = <Marketplace me={me} />;
   else if (parts[0] === "users") page = <Users />;
   else if (parts[0] === "audit") page = <Audit />;
   else page = <Processes />;

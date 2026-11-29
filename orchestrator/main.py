@@ -37,6 +37,8 @@ FRONTEND_DIST = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    from .marketplace import load_all as load_packages
+    load_packages()  # пакеты блоков из маркетплейса — в каталог дизайнера
     if not TOKEN:
         log.warning("RPA_TOKEN не задан: пока нет пользователей, API открыт (допустимо только для разработки)")
     scheduler = services.Scheduler()
@@ -385,7 +387,8 @@ def heartbeat(body: HeartbeatIn, db: Session = Depends(get_session)) -> Dict[str
     if body.current_job:
         job = db.get(Job, body.current_job)
         cancel = bool(job and job.cancel_requested)
-    return {"ok": True, "cancel": cancel}
+    from .marketplace import packages_digest
+    return {"ok": True, "cancel": cancel, "packages": packages_digest(db)}
 
 
 @app.post("/api/agent/claim", dependencies=[Depends(ROBOT)])
@@ -454,6 +457,7 @@ from .observability import router as observability_router  # noqa: E402
 from .mcp import router as mcp_router  # noqa: E402
 from .sso import router as sso_router  # noqa: E402
 from .remote_debug import router as remote_debug_router  # noqa: E402
+from .marketplace import router as marketplace_router  # noqa: E402
 
 app.include_router(extra_router)
 app.include_router(v03_router)
@@ -461,6 +465,7 @@ app.include_router(observability_router)
 app.include_router(mcp_router)
 app.include_router(sso_router)
 app.include_router(remote_debug_router)
+app.include_router(marketplace_router)
 
 # ---------------------------------------------------------------- веб-интерфейс
 if FRONTEND_DIST.exists():

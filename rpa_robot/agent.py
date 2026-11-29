@@ -32,6 +32,7 @@ class Agent:
         self.current_job: Optional[int] = None
         self.current_ctx: Optional[Context] = None
         self.stop_event = threading.Event()
+        self.packages_digest = ""
 
     # ------------------------------------------------------------ связь
     def heartbeat(self) -> None:
@@ -42,6 +43,32 @@ class Agent:
         r.raise_for_status()
         if r.json().get("cancel") and self.current_ctx:
             self.current_ctx.cancel_event.set()
+        digest = r.json().get("packages", "")
+        if digest != self.packages_digest and self.current_job is None:  # во время запуска набор блоков не меняем
+            self.sync_packages()
+
+    def sync_packages(self) -> None:
+        """Пакеты блоков из маркетплейса: скачать, сверить SHA-256, загрузить; убрать удалённые."""
+        from rpa_engine.registry import load_package, loaded_packages, package_sha256, unload_package
+
+        data = self.http.get("/api/agent/packages").json()
+        wanted = {p["name"]: p for p in data.get("packages") or []}
+        for name in set(loaded_packages()) - set(wanted):
+            unload_package(name)
+            log.info("Пакет блоков %s выгружен", name)
+        for name, p in wanted.items():
+            if loaded_packages().get(name, {}).get("sha256") == p["sha256"]:
+                continue
+            if package_sha256(p["code"]) != p["sha256"]:
+                log.error("Пакет %s: контрольная сумма не совпадает — не загружен", name)
+                continue
+            try:
+                load_package(name, p["code"], p.get("version", ""))
+                log.info("Пакет блоков %s %s загружен", name, p.get("version", ""))
+            except Exception as exc:
+                need = ", ".join(p.get("requirements") or [])
+                log.error("Пакет %s не загружен: %s%s", name, exc, f" (нужны: pip install {need})" if need else "")
+        self.packages_digest = data.get("digest", "")
 
     def _heartbeat_loop(self) -> None:
         while not self.stop_event.wait(self.heartbeat_interval):
@@ -78,6 +105,19 @@ class Agent:
 
     def execute(self, job: Dict[str, Any]) -> None:
         job_id = job["id"]
+        from rpa_engine.registry import get_block
+
+        unknown = []
+        for n in (job.get("definition") or {}).get("nodes") or []:
+            try:
+                get_block(n.get("type", ""))
+            except KeyError:
+                unknown.append(n.get("type"))
+        if unknown:  # пакет поставили только что — не ждём следующего heartbeat
+            try:
+                self.sync_packages()
+            except Exception as exc:
+                log.warning("Не удалось обновить пакеты блоков: %s", exc)
         log.info("Запуск #%s: %s", job_id, job["process_name"])
         sender = _LogSender(self.http, job_id)
         ctx = Context(log=sender.log, artifact=sender.artifact, secrets=job.get("secrets") or {},

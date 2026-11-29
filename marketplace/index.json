@@ -1,0 +1,52 @@
+{
+ "name": "GebRPA Marketplace",
+ "updated": "2026-11-30",
+ "packages": [
+  {
+   "name": "payment_qr",
+   "version": "1.0.0",
+   "title": "QR-код для оплаты (ГОСТ Р 56042-2014)",
+   "description": "QR-код для оплаты по ГОСТ Р 56042-2014 («Стандарты финансовых операций. Двумерные символы штрихового кода\nдля осуществления платежей физических лиц»): счета, квитанции, письма клиентам.",
+   "author": "GebRPA",
+   "license": "MIT",
+   "category": "Банк",
+   "url": "packages/payment_qr.py",
+   "sha256": "301ddcae94a15a805d4e0475f82c53081abe405d98dcb81be9c2e870f75e7121",
+   "requirements": [
+    "qrcode[pil]"
+   ],
+   "blocks": [
+    {
+     "type": "payment_qr.image",
+     "title": "QR-код для оплаты (PNG)"
+    },
+    {
+     "type": "payment_qr.string",
+     "title": "Строка QR для оплаты"
+    }
+   ]
+  },
+  {
+   "name": "translit_icao",
+   "version": "1.0.0",
+   "title": "Транслитерация ФИО (ICAO, загранпаспорт)",
+   "description": "Транслитерация ФИО по правилам ICAO Doc 9303, по которым ФИО пишется латиницей в загранпаспортах РФ,\nи сверка латинского написания с кириллическим — для KYC, анкет и проверки документов иностранного образца.",
+   "author": "GebRPA",
+   "license": "MIT",
+   "category": "Документы",
+   "url": "packages/translit_icao.py",
+   "sha256": "3d89d206a00cd33a051992d4cd230e544d04bf62510e031d91f6c7b664f895e4",
+   "requirements": [],
+   "blocks": [
+    {
+     "type": "translit_icao.compare",
+     "title": "Сверить ФИО: кириллица ↔ латиница"
+    },
+    {
+     "type": "translit_icao.name",
+     "title": "ФИО латиницей (загранпаспорт)"
+    }
+   ]
+  }
+ ]
+}

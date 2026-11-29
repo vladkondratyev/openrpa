@@ -302,6 +302,26 @@ class SelectorFix(Base):
 
 
 # Колонки, добавленные после 0.1.0: create_all не меняет существующие таблицы.
+class BlockPackage(Base):
+    """Пакет блоков из маркетплейса или загруженный администратором (Python-модуль с @block)."""
+    __tablename__ = "block_packages"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(50), nullable=False, unique=True)
+    version = Column(String(50), default="")
+    title = Column(String(200), default="")
+    description = Column(Text, default="")
+    source = Column(String(20), default="marketplace")  # marketplace | upload
+    source_url = Column(String(500), default="")
+    sha256 = Column(String(64), nullable=False)
+    code = Column(Text, nullable=False)
+    manifest = Column(JSON, default=dict)
+    block_types = Column(JSON, default=list)
+    enabled = Column(Boolean, default=True)
+    error = Column(Text, nullable=True)
+    installed_by = Column(String(200), default="")
+    installed_at = Column(DateTime, default=utcnow)
+
+
 _MIGRATIONS = {
     "processes": {"minutes_saved": "INTEGER DEFAULT 0"},
     "jobs": {"queue_id": "INTEGER", "started_by": "VARCHAR(200)"},
