@@ -1030,3 +1030,46 @@ def test_desktop_recorder_repeated_keys_and_empty_click():
     d = rec.to_process()
     types = [n["type"] for n in d["nodes"][1:-1]]
     assert types == ["desktop.activate", "desktop.type", "desktop.type"]
+
+
+# ---------------------------------------------------------------- сессия Windows для робота на ВМ
+def test_session_plan_has_no_plain_password():
+    from rpa_robot.winsession import plan, robot_command
+    cmd = robot_command(r"C:\Python\pythonw.exe", "https://rpa.company.ru", "robot-01", "desktop,1c")
+    steps = plan("robot01", "CORP", cmd, r"C:\Python\python.exe")
+    flat = json.dumps(steps, ensure_ascii=False)
+    assert "DefaultPassword" in flat and ("lsa", "DefaultPassword") in [s[1] for s in steps if isinstance(s[1], tuple)]
+    reg_password = [s for s in steps if isinstance(s[1], list) and "DefaultPassword" in s[1]]
+    assert all(s[1][1] == "delete" for s in reg_password)  # в реестр пароль не пишется — только удаляется старый
+    logon = next(s[1] for s in steps if isinstance(s[1], list) and "GebRPA Robot" in s[1])
+    assert logon[logon.index("/SC") + 1] == "ONLOGON" and logon[logon.index("/RU") + 1] == "CORP\\robot01"
+    assert "--name robot-01" in logon[logon.index("/TR") + 1] and "token" not in logon[logon.index("/TR") + 1].lower()
+    console = next(s[1] for s in steps if isinstance(s[1], list) and "GebRPA Console" in s[1])
+    assert console[console.index("/MO") + 1] == "*[System[(EventID=24)]]"
+    assert "session console --user robot01" in console[console.index("/TR") + 1]
+
+
+def test_session_console_targets_and_tags():
+    from rpa_robot.winsession import console_targets, desktop_tags
+    sess = [{"id": 0, "user": "", "state": "disconnected"}, {"id": 2, "user": "robot01", "state": "disconnected"},
+            {"id": 3, "user": "admin", "state": "active"}, {"id": 4, "user": "Robot01", "state": "active"},
+            {"id": 5, "user": "other", "state": "disconnected"}]
+    assert console_targets(sess, "CORP\\robot01") == [2]
+    assert console_targets(sess, None) == [2, 5]
+    assert desktop_tags("interactive") == ["desktop"] and desktop_tags("locked") == ["desktop=locked"]
+    assert desktop_tags("n/a") == []
+
+
+def test_agent_desktop_tag_follows_session(client, live_server, monkeypatch):
+    import rpa_robot.winsession as ws
+    from rpa_robot.agent import Agent
+    state = {"v": "interactive"}
+    monkeypatch.setattr(ws, "desktop_state", lambda: state["v"])
+    agent = Agent(live_server, "vm-robot", ["1c"], token="test-token")
+    agent.heartbeat()
+    robot = next(r for r in client.get("/api/robots").json() if r["name"] == "vm-robot")
+    assert "desktop" in robot["tags"] and "1c" in robot["tags"]
+    state["v"] = "locked"
+    agent.heartbeat()
+    robot = next(r for r in client.get("/api/robots").json() if r["name"] == "vm-robot")
+    assert "desktop" not in robot["tags"] and "desktop=locked" in robot["tags"]

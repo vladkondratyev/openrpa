@@ -24,7 +24,8 @@ class Agent:
                  poll_interval: float = 3.0, heartbeat_interval: float = 10.0) -> None:
         self.server = server.rstrip("/")
         self.name = name
-        self.tags = sorted(set(tags) | {f"os={_os_tag()}"})
+        self.base_tags = sorted(set(tags) | {f"os={_os_tag()}"})
+        self.tags = list(self.base_tags)
         headers = {"Authorization": f"Bearer {token}"} if token else {}
         self.http = httpx.Client(base_url=self.server, headers=headers, timeout=30)
         self.poll_interval = poll_interval
@@ -36,6 +37,15 @@ class Agent:
 
     # ------------------------------------------------------------ связь
     def heartbeat(self) -> None:
+        from .winsession import desktop_state, desktop_tags
+
+        # Рабочий стол Windows: метка desktop только пока он доступен (не заблокирован, сессия не отключена)
+        dynamic = [t for t in self.base_tags if t != "desktop" and not t.startswith("desktop=")]
+        try:
+            dynamic += desktop_tags(desktop_state())
+        except Exception:
+            pass
+        self.tags = sorted(set(dynamic))
         r = self.http.post("/api/agent/heartbeat", json={
             "name": self.name, "hostname": socket.gethostname(), "os": _os_tag(),
             "tags": self.tags, "version": VERSION, "current_job": self.current_job,
@@ -80,6 +90,11 @@ class Agent:
     # ------------------------------------------------------------ основной цикл
     def run_forever(self) -> None:
         log.info("Робот %s подключается к %s, метки: %s", self.name, self.server, ", ".join(self.tags))
+        try:
+            from .winsession import prepare_user_session
+            prepare_user_session()
+        except Exception:
+            pass
         while not self.stop_event.is_set():
             try:
                 self.heartbeat()

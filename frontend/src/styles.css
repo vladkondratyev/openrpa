@@ -352,3 +352,5 @@ label.button { cursor: pointer; display: inline-flex; align-items: center; }
 .roi-result b { font-size: 20px; }
 .roi-result .pos { color: #15803d; } .roi-result .neg { color: #b91c1c; }
 .field.inline { display: inline-grid; max-width: 180px; }
+
+.tag.tag-warn { background: #fef3c7; color: #92400e; border-color: #fcd34d; }

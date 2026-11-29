@@ -68,6 +68,16 @@ def main() -> int:
     rd.add_argument("--token", default=os.environ.get("RPA_TOKEN", ""))
     rd.add_argument("--name", default="Записанный процесс (окна)")
 
+    se = sub.add_parser("session", help="Windows: автовход и живой рабочий стол для фонового робота на ВМ")
+    se.add_argument("action", choices=["status", "setup", "console"])
+    se.add_argument("--user", help="пользователь робота (setup, console)")
+    se.add_argument("--domain", default="", help="домен пользователя; пусто — локальный")
+    se.add_argument("--server", default=os.environ.get("RPA_SERVER", "http://localhost:8000"))
+    se.add_argument("--name", default=os.environ.get("RPA_ROBOT_NAME", platform.node()))
+    se.add_argument("--tags", default="desktop")
+    se.add_argument("--hidden", action="store_true", help="запускать агента без окна консоли (pythonw)")
+    se.add_argument("--apply", action="store_true", help="применить план (иначе только показать)")
+
     dis = sub.add_parser("discover", help="поиск процессов для автоматизации: сбор активных окон (только с согласия)")
     dis.add_argument("--server", default=os.environ.get("RPA_SERVER", "http://localhost:8000"))
     dis.add_argument("--token", default=os.environ.get("RPA_TOKEN", ""))
@@ -76,6 +86,13 @@ def main() -> int:
                      help="подтверждаю, что у сотрудника есть письменное согласие на сбор (обязательно)")
 
     args = parser.parse_args()
+    if args.cmd == "session":
+        if args.action in ("setup",) and not args.user:
+            print("Укажите --user — пользователя, под которым работает робот", file=sys.stderr)
+            return 2
+        from .winsession import main as session_main
+
+        return session_main(args)
     if args.cmd == "record-desktop":
         from .desktop_recorder import main as record_desktop_main
 

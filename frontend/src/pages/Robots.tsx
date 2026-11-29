@@ -1,6 +1,13 @@
 import { api, fmtTime, Robot } from "../api";
 import { usePolling } from "../components";
 
+const DESKTOP_LABEL: Record<string, string> = { locked: "заблокирован", disconnected: "сессия отключена", none: "нет сессии" };
+const DESKTOP_HINT: Record<string, string> = {
+  locked: "Экран заблокирован — задачи для окон не придут. Настройка ВМ: python -m rpa_robot session setup",
+  disconnected: "RDP-сессия отключена — верните на консоль: python -m rpa_robot session console",
+  none: "Робот запущен как служба без рабочего стола — запускайте задачей при входе (session setup)",
+};
+
 export default function Robots() {
   const { data, error, reload } = usePolling(() => api<Robot[]>("/api/robots"), 5000);
   const server = window.location.origin.replace(":5173", ":8000");
@@ -44,7 +51,14 @@ export default function Robots() {
                   )}
                 </td>
                 <td>{r.os} <span className="muted">{r.hostname}</span></td>
-                <td>{r.tags.map((t) => <span key={t} className="tag">{t}</span>)}</td>
+                <td>
+                  {r.tags.map((t) => (
+                    <span key={t} className={t.startsWith("desktop=") ? "tag tag-warn" : "tag"}
+                          title={t.startsWith("desktop=") ? DESKTOP_HINT[t.split("=")[1]] || "Рабочий стол недоступен" : undefined}>
+                      {t.startsWith("desktop=") ? `⚠ рабочий стол: ${DESKTOP_LABEL[t.split("=")[1]] || t.split("=")[1]}` : t}
+                    </span>
+                  ))}
+                </td>
                 <td>{fmtTime(r.last_seen)}</td>
                 <td className="actions">
                   <button className="danger small" onClick={() => remove(r)}>Удалить</button>
