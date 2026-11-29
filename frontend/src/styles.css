@@ -324,3 +324,8 @@ tr.overdue td { background: #fef2f2; }
 .filters { gap: 16px; align-items: center; margin-bottom: 10px; }
 .modal.wide { width: min(900px, 95vw); }
 @media (max-width: 900px) { .task-grid { grid-template-columns: 1fr; } .debug-panel { max-height: 60%; } }
+
+.sso-buttons { display: grid; gap: 8px; margin-bottom: 6px; }
+.button.sso { display: block; text-align: center; padding: 10px 14px; border-radius: var(--radius); background: var(--accent); color: #fff; font-weight: 600; text-decoration: none; }
+.button.sso:hover { filter: brightness(1.08); }
+.sso-buttons .or { text-align: center; margin: 4px 0 -2px; }

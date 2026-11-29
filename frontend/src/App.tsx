@@ -86,6 +86,18 @@ export default function App() {
 
   const [path, query] = hash.split("?");
   const parts = path.replace(/^#\//, "").split("/");
+
+  // Возврат после корпоративного входа (OIDC/SAML): одноразовый код → токен сессии
+  useEffect(() => {
+    if (parts[0] !== "sso" || !parts[1]) return;
+    const code = parts[1];
+    window.history.replaceState(null, "", "#/processes");
+    setToken("");
+    api<{ token: string }>("/api/auth/sso/exchange", { method: "POST", json: { code } })
+      .then((r) => { setToken(r.token); setNeedLogin(false); setReloadKey((k) => k + 1); window.location.hash = "#/processes"; })
+      .catch((e) => { alert((e as Error).message); setNeedLogin(true); });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parts[0], parts[1]]);
   const params = new URLSearchParams(query || "");
 
   let page;
@@ -174,6 +186,10 @@ function LoginDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =>
   const [password, setPassword] = useState("");
   const [token, setTokenInput] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [sso, setSso] = useState<{ kind: string; name: string; url: string }[]>([]);
+  useEffect(() => {
+    api<{ providers: { kind: string; name: string; url: string }[] }>("/api/auth/sso").then((r) => setSso(r.providers)).catch(() => {});
+  }, []);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -200,6 +216,14 @@ function LoginDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =>
           <Logo size={64} />
           <h3>GebRPA</h3>
         </div>
+        {sso.length > 0 && (
+          <div className="sso-buttons">
+            {sso.map((p) => (
+              <a key={p.kind} className="button sso" href={p.url}>🔐 {p.name}</a>
+            ))}
+            <div className="or muted small">или</div>
+          </div>
+        )}
         <div className="tabs-inline">
           <button type="button" className={mode === "password" ? "on" : ""} onClick={() => setMode("password")}>
             Логин и пароль

@@ -17,3 +17,5 @@ pywinauto>=0.6.8; sys_platform == "win32"
 ldap3>=2.9
 # PostgreSQL для оркестратора
 psycopg[binary]>=3.1
+# SSO через SAML 2.0 (OIDC работает без дополнительных пакетов)
+python3-saml>=1.16

@@ -306,3 +306,250 @@ def test_screen_recording_without_ffmpeg_is_a_warning(monkeypatch):
          "edges": [{"source": "s", "sourceHandle": "out", "target": "e"}]}
     assert run_process(d, None, ctx).status == "success"
     assert any("ffmpeg не найден" in m for _, m in logs)
+
+
+# ---------------------------------------------------------------- SSO: OIDC
+import base64 as _b64  # noqa: E402
+import hashlib as _hl  # noqa: E402
+from urllib.parse import parse_qs, urlparse  # noqa: E402
+
+
+def _b64u(b: bytes) -> str:
+    return _b64.urlsafe_b64encode(b).rstrip(b"=").decode()
+
+
+class FakeIdP:
+    ISS = "https://sso.test/realms/corp"
+
+    def __init__(self, kind="RSA"):
+        from cryptography.hazmat.primitives.asymmetric import ec, rsa
+        self.kind = kind
+        self.key = rsa.generate_private_key(public_exponent=65537, key_size=2048) if kind == "RSA" \
+            else ec.generate_private_key(ec.SECP256R1())
+        pub = self.key.public_key().public_numbers()
+        if kind == "RSA":
+            self.jwk = {"kty": "RSA", "kid": "k1", "n": _b64u(pub.n.to_bytes(256, "big")), "e": _b64u(pub.e.to_bytes(3, "big"))}
+        else:
+            self.jwk = {"kty": "EC", "kid": "k1", "crv": "P-256", "x": _b64u(pub.x.to_bytes(32, "big")),
+                        "y": _b64u(pub.y.to_bytes(32, "big"))}
+        self.claims = {}
+        self.alg = "RS256" if kind == "RSA" else "ES256"
+        self.token_form = None
+
+    def sign(self, claims, alg=None, key=None):
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec, padding, utils
+        alg = alg or self.alg
+        head = _b64u(json.dumps({"alg": alg, "kid": "k1"}).encode())
+        body = _b64u(json.dumps(claims).encode())
+        data = f"{head}.{body}".encode()
+        key = key or self.key
+        if alg == "none":
+            return f"{head}.{body}."
+        if alg == "RS256":
+            sig = key.sign(data, padding.PKCS1v15(), hashes.SHA256())
+        else:
+            r, s = utils.decode_dss_signature(key.sign(data, ec.ECDSA(hashes.SHA256())))
+            sig = r.to_bytes(32, "big") + s.to_bytes(32, "big")
+        return f"{head}.{body}.{_b64u(sig)}"
+
+    def install(self, monkeypatch):
+        import orchestrator.sso as sso
+
+        class R:
+            def __init__(self, data, status=200):
+                self._d, self.status_code, self.text = data, status, json.dumps(data)
+
+            def json(self):
+                return self._d
+
+            def raise_for_status(self):
+                pass
+
+        def get(url, **kw):
+            if url.endswith("/.well-known/openid-configuration"):
+                return R({"issuer": self.ISS, "authorization_endpoint": self.ISS + "/auth",
+                          "token_endpoint": self.ISS + "/token", "jwks_uri": self.ISS + "/certs",
+                          "token_endpoint_auth_methods_supported": ["client_secret_basic"]})
+            if url.endswith("/certs"):
+                return R({"keys": [self.jwk]})
+            raise AssertionError(url)
+
+        def post(url, data=None, auth=None, **kw):
+            self.token_form, self.token_auth = data, auth
+            return R({"id_token": self.make_token(), "access_token": "at"})
+
+        monkeypatch.setattr(sso.httpx, "get", get)
+        monkeypatch.setattr(sso.httpx, "post", post)
+        sso._cache.clear()
+        monkeypatch.setenv("RPA_OIDC_ISSUER", self.ISS)
+        monkeypatch.setenv("RPA_OIDC_CLIENT_ID", "gebrpa")
+        monkeypatch.setenv("RPA_OIDC_CLIENT_SECRET", "s3cret")
+        monkeypatch.setenv("RPA_OIDC_ROLES", "CN=RPA-Dev,OU=Groups,DC=corp=developer;RPA-Admins=admin")
+        monkeypatch.delenv("RPA_OIDC_DEFAULT_ROLE", raising=False)
+
+    def make_token(self):
+        return self.token_factory()
+
+
+def _oidc_login(client, idp, claims_patch=None, sign=None, tamper_state=False):
+    r = client.get("/api/auth/oidc/start", headers={}, follow_redirects=False)
+    assert r.status_code == 302, r.text
+    q = {k: v[0] for k, v in parse_qs(urlparse(r.headers["location"]).query).items()}
+    assert q["code_challenge_method"] == "S256" and q["redirect_uri"].endswith("/api/auth/oidc/callback")
+    claims = {"iss": idp.ISS, "aud": "gebrpa", "exp": time.time() + 300, "iat": time.time(), "nonce": q["nonce"],
+              "sub": "u-1", "preferred_username": "ivanova", "name": "Иванова Анна",
+              "groups": ["CN=RPA-Dev,OU=Groups,DC=corp", "Everyone"]}
+    claims.update(claims_patch or {})
+    idp.token_factory = lambda: (sign or idp.sign)(claims)
+    state = "forged" if tamper_state else q["state"]
+    cb = client.get(f"/api/auth/oidc/callback?code=abc&state={state}", headers={}, follow_redirects=False)
+    return q, cb
+
+
+@pytest.mark.parametrize("kind", ["RSA", "EC"])
+def test_oidc_login_flow(client, monkeypatch, kind):
+    idp = FakeIdP(kind)
+    idp.install(monkeypatch)
+    assert client.get("/api/auth/sso", headers={}).json()["providers"][0]["kind"] == "oidc"
+    q, cb = _oidc_login(client, idp)
+    assert cb.status_code == 302 and cb.headers["location"].startswith("/#/sso/sso_"), cb.text
+    # PKCE: верификатор соответствует challenge, секрет клиента — в Basic
+    assert _b64u(_hl.sha256(idp.token_form["code_verifier"].encode()).digest()) == q["code_challenge"]
+    assert idp.token_auth == ("gebrpa", "s3cret")
+    code = cb.headers["location"].split("/#/sso/")[1]
+    ex = client.post("/api/auth/sso/exchange", json={"code": code}, headers={})
+    assert ex.status_code == 200 and ex.json()["user"]["role"] == "developer"
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {ex.json()['token']}"}).json()
+    assert me["username"] == "ivanova" and me["role"] == "developer"
+    # код одноразовый
+    assert client.post("/api/auth/sso/exchange", json={"code": code}, headers={}).status_code == 401
+
+
+@pytest.mark.parametrize("case", ["alg_none", "foreign_key", "wrong_aud", "expired", "wrong_nonce", "wrong_iss",
+                                  "state", "no_role"])
+def test_oidc_rejects(client, monkeypatch, case):
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    idp = FakeIdP("RSA")
+    idp.install(monkeypatch)
+    patch, sign = {}, None
+    if case == "alg_none":
+        sign = lambda c: idp.sign(c, alg="none")  # noqa: E731
+    elif case == "foreign_key":
+        other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        sign = lambda c: idp.sign(c, key=other)  # noqa: E731
+    elif case == "wrong_aud":
+        patch = {"aud": "another-app"}
+    elif case == "expired":
+        patch = {"exp": time.time() - 3600}
+    elif case == "wrong_nonce":
+        patch = {"nonce": "attacker"}
+    elif case == "wrong_iss":
+        patch = {"iss": "https://evil.test"}
+    elif case == "no_role":
+        patch = {"groups": ["Everyone"]}
+    _, cb = _oidc_login(client, idp, patch, sign, tamper_state=(case == "state"))
+    assert cb.status_code in (400, 401, 403), (case, cb.status_code, cb.text)
+    assert "/#/sso/" not in cb.headers.get("location", "")
+
+
+def test_map_role():
+    from orchestrator.sso import map_role
+    m = "CN=RPA-Admins,OU=G,DC=corp=admin;rpa-ops=operator;RPA-Dev=developer"
+    assert map_role(["CN=RPA-Admins,OU=G,DC=corp"], m, "") == "admin"
+    assert map_role(["RPA-OPS", "rpa-dev"], m, "") == "developer"  # сильнейшая роль, регистр не важен
+    assert map_role("rpa-ops", m, "") == "operator"
+    assert map_role([], m, "viewer") == "viewer"
+    assert map_role([], m, "") is None
+
+
+# ---------------------------------------------------------------- SSO: SAML
+def _saml_idp(tmp_path):
+    import datetime as dt
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "idp.test")])
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(1).not_valid_before(dt.datetime(2020, 1, 1)).not_valid_after(dt.datetime(2040, 1, 1))
+            .sign(key, hashes.SHA256()))
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+    key_pem = key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                serialization.NoEncryption()).decode()
+    cert_b64 = "".join(cert_pem.strip().splitlines()[1:-1])
+    meta = tmp_path / "idp.xml"
+    meta.write_text(f"""<?xml version="1.0"?>
+<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" entityID="https://idp.test/saml">
+ <md:IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">
+  <md:KeyDescriptor use="signing"><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:X509Data>
+   <ds:X509Certificate>{cert_b64}</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>
+  <md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="https://idp.test/sso"/>
+ </md:IDPSSODescriptor></md:EntityDescriptor>""")
+    return meta, key_pem, cert_pem
+
+
+def _saml_response(request_id, key_pem, cert_pem, sign=True, user="petrov", groups=("RPA-Ops",)):
+    import datetime as dt
+    import uuid
+    from onelogin.saml2.utils import OneLogin_Saml2_Utils
+    now = dt.datetime.utcnow()
+    fmt = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")  # noqa: E731
+    acs, sp = "http://rpa.test/api/auth/saml/acs", "http://rpa.test/api/auth/saml/metadata"
+    aid = "_" + uuid.uuid4().hex
+    attrs = "".join(f"<saml:AttributeValue>{g}</saml:AttributeValue>" for g in groups)
+    assertion = f"""<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="{aid}" Version="2.0" IssueInstant="{fmt(now)}">
+<saml:Issuer>https://idp.test/saml</saml:Issuer>
+<saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:unspecified">{user}</saml:NameID>
+<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="{request_id}" NotOnOrAfter="{fmt(now + dt.timedelta(minutes=5))}" Recipient="{acs}"/></saml:SubjectConfirmation></saml:Subject>
+<saml:Conditions NotBefore="{fmt(now - dt.timedelta(minutes=1))}" NotOnOrAfter="{fmt(now + dt.timedelta(minutes=5))}"><saml:AudienceRestriction><saml:Audience>{sp}</saml:Audience></saml:AudienceRestriction></saml:Conditions>
+<saml:AuthnStatement AuthnInstant="{fmt(now)}" SessionIndex="{aid}"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:Password</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement>
+<saml:AttributeStatement><saml:Attribute Name="http://schemas.xmlsoap.org/claims/Group">{attrs}</saml:Attribute></saml:AttributeStatement>
+</saml:Assertion>"""
+    if sign:
+        assertion = OneLogin_Saml2_Utils.add_sign(assertion, key_pem, cert_pem).decode()
+        assertion = assertion.replace('<?xml version="1.0"?>', "").strip()
+    resp = f"""<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_{uuid.uuid4().hex}" Version="2.0" IssueInstant="{fmt(now)}" Destination="{acs}" InResponseTo="{request_id}">
+<saml:Issuer>https://idp.test/saml</saml:Issuer><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>{assertion}</samlp:Response>"""
+    return _b64.b64encode(resp.encode()).decode()
+
+
+def _saml_start(client):
+    import zlib
+    r = client.get("/api/auth/saml/start", headers={}, follow_redirects=False)
+    assert r.status_code == 302, r.text
+    req = parse_qs(urlparse(r.headers["location"]).query)["SAMLRequest"][0]
+    xml = zlib.decompress(_b64.b64decode(req), -15).decode()
+    import re
+    return re.search(r'ID="([^"]+)"', xml).group(1)
+
+
+def test_saml_login_replay_and_unsigned(client, monkeypatch, tmp_path):
+    pytest.importorskip("onelogin.saml2")
+    import orchestrator.sso as sso
+    meta, key_pem, cert_pem = _saml_idp(tmp_path)
+    sso._cache.clear()
+    monkeypatch.setenv("RPA_SAML_IDP_METADATA", str(meta))
+    monkeypatch.setenv("RPA_SAML_ROLES", "RPA-Ops=operator")
+    monkeypatch.setenv("RPA_PUBLIC_URL", "http://rpa.test")
+    md = client.get("/api/auth/saml/metadata", headers={})
+    assert md.status_code == 200 and b"AssertionConsumerService" in md.content
+    rid = _saml_start(client)
+    good = _saml_response(rid, key_pem, cert_pem)
+    r = client.post("/api/auth/saml/acs", data={"SAMLResponse": good}, headers={}, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/#/sso/"), r.text
+    tok = client.post("/api/auth/sso/exchange", json={"code": r.headers["location"].split("/#/sso/")[1]}, headers={}).json()
+    assert tok["user"]["username"] == "petrov" and tok["user"]["role"] == "operator"
+    # повтор того же ответа
+    again = client.post("/api/auth/saml/acs", data={"SAMLResponse": good}, headers={}, follow_redirects=False)
+    assert again.status_code == 401
+    # неподписанное утверждение
+    rid2 = _saml_start(client)
+    bad = client.post("/api/auth/saml/acs", data={"SAMLResponse": _saml_response(rid2, key_pem, cert_pem, sign=False)},
+                      headers={}, follow_redirects=False)
+    assert bad.status_code == 401
+    # ответ не на наш запрос
+    stray = client.post("/api/auth/saml/acs", data={"SAMLResponse": _saml_response("_unknown", key_pem, cert_pem)},
+                        headers={}, follow_redirects=False)
+    assert stray.status_code == 401
