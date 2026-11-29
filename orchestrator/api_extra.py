@@ -701,7 +701,79 @@ DESCRIBE_SYSTEM = """Ты — архитектор RPA-процессов пла
   kind=secret — ИМЯ секрета (пароли не пиши в процесс);
 - заполняй все обязательные параметры правдоподобными значениями-заглушками, понятными пользователю;
 - давай блокам короткие понятные label на русском;
-- не придумывай типы блоков, которых нет в каталоге."""
+- не придумывай типы блоков, которых нет в каталоге;
+- результат блока лежит в переменной, имя которой задано его параметром result (или item у цикла),
+  а не в «id_блока.result»;
+- сайты: сначала web.open (browser=chromium), затем web.goto; адреса — полностью, с http:// или https://;
+  текст страницы для ИИ или поиска — web.get_text с selector=body; в конце web.close;
+  если браузер открывается внутри цикла, закрывай его в том же проходе;
+- Excel: excel.open (path, create=true, если файла может не быть) → excel.append_row / write_cell → excel.save;
+  values у append_row — Python-список, например [shop, data.get('цена'), str(today())];
+- ai.extract: text — откуда брать текст ({{ имя_переменной }}), fields — по строке на поле «имя: описание»,
+  обращение к полю — data.get('имя'); в описании поля называй конкретный объект из задачи
+  (например, «цена: цена товара Чистюля R7 в рублях, числом»); параметр model оставляй пустым.
+
+Пример (фрагмент): цикл по адресам с извлечением цены
+{"nodes": [{"id": "loop", "type": "core.for_each", "params": {"collection": "urls", "item": "url"}},
+  {"id": "open", "type": "web.open", "params": {"browser": "chromium", "url": "{{ url }}"}},
+  {"id": "page", "type": "web.get_text", "params": {"selector": "body", "result": "page_text"}},
+  {"id": "ai", "type": "ai.extract", "params": {"text": "{{ page_text }}", "fields": "цена: цена товара", "result": "data"}},
+  {"id": "row", "type": "excel.append_row", "params": {"values": "[url, data.get('цена')]"}},
+  {"id": "close", "type": "web.close", "params": {}}]}"""
+
+
+_WEB_URL = re.compile(r"^(?:[\w-]+\.)+[a-zа-я][\w-]*(?::\d+)?(?:/\S*)?$", re.I)
+_FILE_EXT = re.compile(r"\.(xlsx|xlsm|xls|csv|txt|json|xml|pdf|docx?|png|jpe?g|zip|html?|py|log|sgn)$", re.I)
+
+
+def _looks_like_site(value: str) -> bool:
+    value = value.strip()
+    return bool(_WEB_URL.match(value)) and not _FILE_EXT.search(value.split("?")[0])
+
+
+def describe_lint(definition: Dict[str, Any]) -> List[str]:
+    """Смысловые ошибки, которые модели допускают чаще всего. Мелочи исправляет сразу,
+    остальное возвращает списком — генератор отдаёт его модели на исправление."""
+    nodes = definition.get("nodes") or []
+    ids = {n.get("id") for n in nodes}
+    types = [n.get("type", "") for n in nodes]
+    problems: List[str] = []
+    for n in nodes:
+        params = n.setdefault("params", {})
+        t = n.get("type", "")
+        if t == "web.open" and params.get("browser") in ("chrome", "msedge"):
+            params["browser"] = "chromium"  # встроенный браузер Playwright есть на любом роботе
+        if t.startswith("ai.") and params.get("model") in ("default", "по умолчанию"):
+            params["model"] = ""
+        for name, value in params.items():
+            if not isinstance(value, str):
+                continue
+            for ref in re.findall(r"\{\{\s*([\w]+)\.(?:result|output|text|value)\b", value):
+                if ref in ids:
+                    problems.append(f"{n['id']}: «{ref}.…» — результат блока хранится в переменной из его параметра "
+                                    f"result, используй её имя")
+            if name == "url" and _looks_like_site(value):
+                params[name] = "https://" + value.strip()
+    for var in definition.get("variables") or []:
+        vals = var.get("default") if isinstance(var.get("default"), list) else [var.get("default")]
+        if any(isinstance(v, str) and _looks_like_site(v) for v in vals):
+            problems.append(f"переменная {var.get('name')}: адреса сайтов пиши полностью, с http:// или https://")
+    # Блоки Excel обращаются к книге по имени из «Открыть книгу» (по умолчанию book), а не по имени файла
+    books = [(n.get("params") or {}).get("book") or "book" for n in nodes if n.get("type") == "excel.open"]
+    if len(set(books)) == 1:
+        for n in nodes:
+            p = n.get("params") or {}
+            if n.get("type", "").startswith("excel.") and n.get("type") != "excel.open" and p.get("book") not in books:
+                p["book"] = books[0]
+    if any(t.startswith("web.") and t != "web.open" for t in types) and "web.open" not in types:
+        problems.append("нет блока web.open: браузер нужно открыть до работы со страницами")
+    if "ai.extract" in types and "web.open" in types and "web.get_text" not in types:
+        problems.append("ИИ не получает текст страницы: добавь web.get_text (selector=body) и передай результат в ai.extract")
+    if any(t.startswith("excel.") and t != "excel.open" for t in types) and "excel.open" not in types:
+        problems.append("нет блока excel.open: книгу нужно открыть (create=true, если файла может не быть)")
+    if any(t in ("excel.append_row", "excel.write_cell", "excel.write_table") for t in types) and "excel.save" not in types:
+        problems.append("книга Excel не сохраняется: добавь excel.save после записи")
+    return problems
 
 
 def _catalog_brief() -> str:
@@ -713,37 +785,53 @@ def _catalog_brief() -> str:
     return "\n".join(lines)
 
 
+LAYOUT_COLUMNS = 4  # блоков в строке: схема читается на экране без уменьшения
+
+
 def auto_layout(definition: Dict[str, Any]) -> None:
+    """Расставляет блоки в порядке выполнения строками по LAYOUT_COLUMNS: сначала тело цикла
+    или ветка «да», затем продолжение. Одна длинная строка при подгонке под экран нечитаема."""
     nodes = {n["id"]: n for n in definition.get("nodes") or []}
-    start = next((n["id"] for n in nodes.values() if n.get("type") == "core.start"), None)
-    level: Dict[str, int] = {}
-    order: Dict[int, int] = {}
-    queue = [(start, 0)] if start else []
-    while queue:
-        nid, lv = queue.pop(0)
-        if nid in level or nid not in nodes:
-            continue
-        level[nid] = lv
-        for e in definition.get("edges") or []:
-            if e.get("source") == nid:
-                queue.append((e.get("target"), lv + 1))
-    for nid, n in nodes.items():
-        lv = level.get(nid, max(level.values(), default=0) + 1)
-        row = order.get(lv, 0)
-        order[lv] = row + 1
-        n["position"] = {"x": 60 + lv * 330, "y": 60 + row * 170}
+    outgoing: Dict[str, List[Dict[str, Any]]] = {}
+    for e in definition.get("edges") or []:
+        outgoing.setdefault(e.get("source"), []).append(e)
+    rank = {"body": 0, "true": 0, "found": 0, "ok": 0, "out": 1, "false": 2, "done": 3, "error": 4}
+    order: List[str] = []
+
+    def visit(nid: Optional[str]) -> None:
+        stack = [nid]
+        while stack:
+            cur = stack.pop()
+            if cur not in nodes or cur in order:
+                continue
+            order.append(cur)
+            nxt = sorted(outgoing.get(cur, []), key=lambda e: rank.get(e.get("sourceHandle") or "out", 1))
+            stack.extend(e.get("target") for e in reversed(nxt))
+
+    visit(next((n["id"] for n in nodes.values() if n.get("type") == "core.start"), None))
+    order += [nid for nid in nodes if nid not in order]
+    for i, nid in enumerate(order):
+        row, col = divmod(i, LAYOUT_COLUMNS)
+        nodes[nid]["position"] = {"x": 60 + col * 290, "y": 60 + row * 190}
 
 
 def generate_process(conn: Dict[str, Any], prompt: str) -> Dict[str, Any]:
     system = DESCRIBE_SYSTEM + "\n\nКаталог блоков (тип — название (параметры, * обязательный) → выходы):\n" + _catalog_brief()
     text = llm.chat(conn, f"Задача: {prompt}", system=system, max_tokens=16000)
     data = llm.extract_json(text)
-    errors = validate(data.get("definition") or {})
-    if errors:
+
+    def check(d: Dict[str, Any]) -> List[str]:
+        definition = d.get("definition") or {}
+        return validate(definition) + describe_lint(definition)
+
+    errors = check(data)
+    for _ in range(2):  # слабым моделям иногда нужно два круга исправлений
+        if not errors:
+            break
         fix = (f"Задача: {prompt}\n\nТвой предыдущий ответ:\n{json.dumps(data, ensure_ascii=False)}\n\n"
                f"Валидатор нашёл ошибки:\n" + "\n".join(errors) + "\nИсправь и верни полный JSON.")
         data = llm.extract_json(llm.chat(conn, fix, system=system, max_tokens=16000))
-        errors = validate(data.get("definition") or {})
+        errors = check(data)
     definition = data.get("definition") or {}
     definition.setdefault("variables", [])
     definition.setdefault("outputs", [])

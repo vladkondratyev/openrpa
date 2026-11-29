@@ -177,8 +177,20 @@ class Context:
             raise Cancelled("Остановлено оператором")
 
     # ---------- выражения ----------
-    def eval(self, expression: str) -> Any:
+    def eval(self, expression: Any) -> Any:
+        # Параметр-выражение, сохранённый как JSON-значение (список, словарь), — подставляем
+        # {{ выражения }} в его строки: так пишут процессы, собранные моделью ИИ.
+        if isinstance(expression, list):
+            return [self.render(v) for v in expression]
+        if isinstance(expression, dict):
+            return {k: self.render(v) for k, v in expression.items()}
+        if not isinstance(expression, str):
+            return expression
         expression = expression.strip()
+        # «{{ rows }}» в поле-выражении означает то же, что «rows»
+        whole = _TEMPLATE_RE.fullmatch(expression)
+        if whole and "}}" not in whole.group(1):
+            expression = whole.group(1).strip()
         if not expression:
             return None
         # Переменные кладём в globals, а не в locals: иначе списковые включения и генераторы

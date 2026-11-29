@@ -243,11 +243,18 @@ def _yandex(conn, model, prompt, system, images, max_tokens, temperature) -> str
     base = (conn.get("base_url") or "https://llm.api.cloud.yandex.net").rstrip("/")
     if base.endswith("/v1"):  # вставили адрес OpenAI-совместимого API
         base = base[:-3]
-    try:
-        r = httpx.post(f"{base}/foundationModels/v1/completion", json=body, headers=yandex_headers(conn),
-                       timeout=180, verify=conn.get("verify", True))
-    except httpx.HTTPError as exc:
-        raise LLMError(f"YandexGPT: нет связи с {base}: {exc}") from None
+    headers = yandex_headers(conn)
+    for attempt in range(3):  # обрывы соединения (VPN, прокси) — повторяем, остальные ошибки — сразу
+        try:
+            r = httpx.post(f"{base}/foundationModels/v1/completion", json=body, headers=headers,
+                           timeout=180, verify=conn.get("verify", True))
+            break
+        except httpx.TransportError as exc:
+            if attempt == 2 or isinstance(exc, httpx.ReadTimeout):
+                raise LLMError(f"YandexGPT: нет связи с {base}: {exc}") from None
+            time.sleep(2 * (attempt + 1))
+        except httpx.HTTPError as exc:
+            raise LLMError(f"YandexGPT: нет связи с {base}: {exc}") from None
     if r.status_code >= 400:
         raise yandex_error("YandexGPT", r, folder)
     alts = r.json().get("result", {}).get("alternatives", [])

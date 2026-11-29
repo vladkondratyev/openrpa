@@ -497,11 +497,15 @@ def extract_with_ai(conn: Dict[str, Any], template: Dict[str, Any], text: str = 
     fields = template.get("fields") or []
     spec = "\n".join(f'- "{f["name"]}": {f.get("label", f["name"])}' for f in fields)
     prompt = (f"Документ: {template.get('name', 'документ')}.\n"
-              f"Извлеки поля и верни только JSON-объект с ключами:\n{spec}\n"
+              f"Извлеки поля и верни только один JSON-объект (не список) с ключами:\n{spec}\n"
+              "Если в тексте несколько похожих объектов (товары на странице, строки таблицы), бери тот, "
+              "о котором говорит описание поля, а если не уточнено — главный. "
               "Если поля нет — null. Даты в формате ДД.ММ.ГГГГ, суммы — числом.")
     if text:
         prompt += "\n\nТекст документа:\n" + text[:60000]
     data = llm.extract_json(llm.chat(conn, prompt, images=images or []))
+    if isinstance(data, list):  # модель всё же вернула список — берём первый объект
+        data = next((d for d in data if isinstance(d, dict)), {})
     result_fields, errors = {}, {}
     for f in fields:
         val = data.get(f["name"]) if isinstance(data, dict) else None

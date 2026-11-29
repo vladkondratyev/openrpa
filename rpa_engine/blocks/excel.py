@@ -29,6 +29,10 @@ def _sheet(ctx: Context, p: P, create: bool = False) -> Any:
     if name not in wb.sheetnames:
         if not create:
             raise KeyError(f"Лист «{name}» не найден. Есть: {', '.join(wb.sheetnames)}")
+        only = wb.worksheets[0] if len(wb.worksheets) == 1 else None
+        if only is not None and not only._cells:  # пустой лист; only["A1"] создал бы ячейку и сдвинул append
+            only.title = name  # новая книга: переименовываем пустой «Sheet», а не оставляем его первым
+            return only
         return wb.create_sheet(name)
     return wb[name]
 
