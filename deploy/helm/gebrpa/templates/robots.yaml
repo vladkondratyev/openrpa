@@ -1,0 +1,62 @@
+{{- if .Values.robots.enabled }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gebrpa.fullname" . }}-robot
+  labels: {{- include "gebrpa.labels" . | nindent 4 }}
+    app.kubernetes.io/component: robot
+spec:
+  replicas: {{ .Values.robots.replicas }}
+  selector:
+    matchLabels: {{- include "gebrpa.selector" . | nindent 6 }}
+      app.kubernetes.io/component: robot
+  template:
+    metadata:
+      labels: {{- include "gebrpa.selector" . | nindent 8 }}
+        app.kubernetes.io/component: robot
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: robot
+          image: "{{ .Values.image.robot }}:{{ include "gebrpa.tag" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - --server
+            - "http://{{ include "gebrpa.fullname" . }}:{{ .Values.service.port }}"
+            - --tags
+            - {{ join "," .Values.robots.tags | quote }}
+          env:
+            - name: RPA_ROBOT_NAME  # каждый под — отдельный робот в разделе «Роботы»
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
+            - name: RPA_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ default (include "gebrpa.secretName" .) .Values.robots.tokenFromSecret }}
+                  key: RPA_TOKEN
+            {{- range $k, $v := .Values.robots.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          resources: {{- toYaml .Values.robots.resources | nindent 12 }}
+          volumeMounts:
+            - name: dshm
+              mountPath: /dev/shm
+      volumes:
+        - name: dshm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.robots.shmSize }}
+      {{- with .Values.robots.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.robots.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.robots.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

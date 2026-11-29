@@ -1,0 +1,21 @@
+{{- if .Values.metrics.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "gebrpa.fullname" . }}
+  labels: {{- include "gebrpa.labels" . | nindent 4 }}
+    {{- with .Values.metrics.serviceMonitor.labels }}{{ toYaml . | nindent 4 }}{{ end }}
+spec:
+  selector:
+    matchLabels: {{- include "gebrpa.selector" . | nindent 6 }}
+      app.kubernetes.io/component: orchestrator
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: {{ .Values.metrics.serviceMonitor.interval }}
+      authorization:
+        type: Bearer
+        credentials:
+          name: {{ include "gebrpa.secretName" . }}
+          key: {{ ternary "RPA_METRICS_TOKEN" "RPA_TOKEN" (not (empty .Values.secrets.metricsToken)) }}
+{{- end }}

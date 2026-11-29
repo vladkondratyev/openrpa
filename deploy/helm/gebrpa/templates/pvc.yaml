@@ -1,0 +1,17 @@
+{{- if and .Values.orchestrator.persistence.enabled (not .Values.orchestrator.persistence.existingClaim) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "gebrpa.fullname" . }}-data
+  labels: {{- include "gebrpa.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: {{ .Values.orchestrator.persistence.size }}
+  {{- with .Values.orchestrator.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+{{- end }}

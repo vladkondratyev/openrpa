@@ -1,0 +1,12 @@
+apiVersion: v2
+name: gebrpa
+description: "GebRPA — open-source RPA-платформа: оркестратор (веб-интерфейс, API, MCP) и Linux-роботы"
+type: application
+version: 0.4.0
+appVersion: "0.4.0"
+home: https://gebrpa.ru
+sources: [https://github.com/vladkondratyev/gebrpa]
+keywords: [rpa, automation, robots, orchestrator]
+maintainers:
+  - name: GebRPA
+    url: https://github.com/vladkondratyev/gebrpa

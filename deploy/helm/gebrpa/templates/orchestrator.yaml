@@ -1,0 +1,95 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "gebrpa.fullname" . }}
+  labels: {{- include "gebrpa.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # одна копия: планировщик и том RWO
+  selector:
+    matchLabels: {{- include "gebrpa.selector" . | nindent 6 }}
+      app.kubernetes.io/component: orchestrator
+  template:
+    metadata:
+      labels: {{- include "gebrpa.selector" . | nindent 8 }}
+        app.kubernetes.io/component: orchestrator
+      annotations:
+        checksum/env: {{ toJson .Values.orchestrator.env | sha256sum | trunc 16 }}
+        {{- with .Values.orchestrator.podAnnotations }}{{ toYaml . | nindent 8 }}{{ end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext: {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: orchestrator
+          image: "{{ .Values.image.orchestrator }}:{{ include "gebrpa.tag" . }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8000
+          envFrom:
+            - secretRef:
+                name: {{ include "gebrpa.secretName" . }}
+            {{- with .Values.orchestrator.envFrom }}{{ toYaml . | nindent 12 }}{{ end }}
+          env:
+            - name: PYTHONUNBUFFERED
+              value: "1"
+            {{- if not .Values.database.url }}
+            - name: RPA_DATABASE_URL
+              value: sqlite:////data/rpa.db
+            {{- end }}
+            {{- with .Values.publicUrl }}
+            - name: RPA_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
+            {{- range $k, $v := .Values.orchestrator.env }}
+            - name: {{ $k }}
+              value: {{ $v | quote }}
+            {{- end }}
+          readinessProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 20
+            failureThreshold: 6
+          resources: {{- toYaml .Values.orchestrator.resources | nindent 12 }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          {{- if .Values.orchestrator.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ default (printf "%s-data" (include "gebrpa.fullname" .)) .Values.orchestrator.persistence.existingClaim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.orchestrator.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.orchestrator.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.orchestrator.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "gebrpa.fullname" . }}
+  labels: {{- include "gebrpa.labels" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http
+  selector: {{- include "gebrpa.selector" . | nindent 4 }}
+    app.kubernetes.io/component: orchestrator

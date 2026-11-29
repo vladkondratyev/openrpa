@@ -1,0 +1,20 @@
+GebRPA {{ .Chart.AppVersion }} установлен.
+
+{{- if .Values.ingress.enabled }}
+Интерфейс: http{{ if .Values.ingress.tls }}s{{ end }}://{{ .Values.ingress.host }}
+{{- else }}
+Интерфейс: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "gebrpa.fullname" . }} 8000:{{ .Values.service.port }}
+           и откройте http://localhost:8000
+{{- end }}
+
+Главный ключ для первого входа:
+  kubectl -n {{ .Release.Namespace }} get secret {{ include "gebrpa.secretName" . }} -o jsonpath='{.data.RPA_TOKEN}' | base64 -d; echo
+
+Сохраните резервную копию ключа шифрования секретов (RPA_SECRET_KEY) — без него секреты не расшифровать.
+{{- if not .Values.database.url }}
+
+Внимание: используется SQLite на томе — подходит для пилота. Для промышленной эксплуатации задайте database.url (PostgreSQL).
+{{- end }}
+{{- if .Values.robots.enabled }}
+Роботы: {{ .Values.robots.replicas }} шт., метки {{ join ", " .Values.robots.tags }}. Масштабирование: --set robots.replicas=N
+{{- end }}

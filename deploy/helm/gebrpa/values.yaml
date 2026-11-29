@@ -1,0 +1,83 @@
+# Значения по умолчанию для чарта GebRPA. Полное описание — README.md рядом.
+
+image:
+  # Образы собирает GitHub Actions при выпуске релиза (.github/workflows/docker.yml).
+  # Свой реестр: docker build --target orchestrator / --target robot и укажите адреса ниже.
+  orchestrator: ghcr.io/vladkondratyev/gebrpa-orchestrator
+  robot: ghcr.io/vladkondratyev/gebrpa-robot
+  tag: ""                # по умолчанию — appVersion чарта
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Секреты. Либо значения здесь (чарт создаст Secret), либо имя готового Secret с ключами
+# RPA_TOKEN, RPA_SECRET_KEY и, при необходимости, RPA_DATABASE_URL, RPA_OIDC_CLIENT_SECRET, RPA_METRICS_TOKEN.
+existingSecret: ""
+secrets:
+  token: ""              # главный ключ (admin + robot); пусто — сгенерируется при установке
+  secretKey: ""          # ключ шифрования секретов; пусто — сгенерируется. СОХРАНИТЕ его резервную копию
+  metricsToken: ""
+  oidcClientSecret: ""
+
+database:
+  # Пусто — SQLite на томе (пилот). Для промышленной эксплуатации — PostgreSQL:
+  # postgresql+psycopg://rpa:пароль@postgres.db.svc:5432/rpa
+  url: ""
+
+publicUrl: ""            # https://rpa.company.ru — для ссылок в уведомлениях, SSO и MCP
+
+orchestrator:
+  # Одна реплика: в оркестраторе работает планировщик расписаний и триггеров —
+  # несколько копий запускали бы задачи по расписанию дважды. Масштабируйте роботов.
+  resources:
+    requests: {cpu: 200m, memory: 384Mi}
+    limits: {memory: 1Gi}
+  env: {}                # дополнительные переменные, например RPA_OIDC_ISSUER, RPA_SIEM_URL
+  envFrom: []
+  persistence:
+    enabled: true        # /data: SQLite (если без PostgreSQL) и ключ шифрования
+    size: 5Gi
+    storageClass: ""
+    existingClaim: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  podAnnotations: {}
+
+service:
+  type: ClusterIP
+  port: 8000
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+    # nginx.ingress.kubernetes.io/proxy-body-size: 100m   # видеозаписи и файлы запусков
+    # nginx.ingress.kubernetes.io/proxy-read-timeout: "330" # MCP run_process ждёт до 300 с
+  host: rpa.company.ru
+  tls: []
+    # - secretName: rpa-tls
+    #   hosts: [rpa.company.ru]
+
+robots:
+  enabled: true
+  replicas: 2            # каждый под — отдельный робот (имя = имя пода)
+  tags: [web, ocr]
+  tokenFromSecret: ""    # Secret с ключом RPA_TOKEN — токен пользователя с ролью robot; пусто — главный ключ
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 2Gi}
+  shmSize: 1Gi           # Chromium требует большой /dev/shm
+  env: {}
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+
+metrics:
+  serviceMonitor:
+    enabled: false       # для Prometheus Operator; токен — secrets.metricsToken
+    interval: 60s
+    labels: {}
+
+podSecurityContext:
+  runAsNonRoot: false    # образ запускается от root; при своём образе включите и задайте runAsUser
+  fsGroup: 1000
