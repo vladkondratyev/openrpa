@@ -291,10 +291,11 @@ def run_queue_triggers(db: Session) -> int:
 
 # ---------------------------------------------------------------- уведомления
 def notify_failure(job: Job) -> None:
-    """Сообщение о сбое: RPA_NOTIFY_TELEGRAM_TOKEN + RPA_NOTIFY_TELEGRAM_CHAT, RPA_NOTIFY_WEBHOOK."""
+    """Сообщение о сбое: RPA_NOTIFY_TELEGRAM_TOKEN + _CHAT, RPA_NOTIFY_MAX_TOKEN + _CHAT, RPA_NOTIFY_WEBHOOK."""
     tg_token, tg_chat = os.environ.get("RPA_NOTIFY_TELEGRAM_TOKEN"), os.environ.get("RPA_NOTIFY_TELEGRAM_CHAT")
+    max_token, max_chat = os.environ.get("RPA_NOTIFY_MAX_TOKEN"), os.environ.get("RPA_NOTIFY_MAX_CHAT")
     webhook = os.environ.get("RPA_NOTIFY_WEBHOOK")
-    if not ((tg_token and tg_chat) or webhook):
+    if not ((tg_token and tg_chat) or (max_token and max_chat) or webhook):
         return
     url = os.environ.get("RPA_PUBLIC_URL", "").rstrip("/")
     text = (f"❌ Сбой процесса «{job.process_name}» (запуск #{job.id}, робот {job.executed_by or '—'})\n"
@@ -306,6 +307,10 @@ def notify_failure(job: Job) -> None:
                 from rpa_engine.blocks.notify import telegram_send
 
                 telegram_send(tg_token, tg_chat, text)
+            if max_token and max_chat:
+                from rpa_engine.blocks.max_ import send_message
+
+                send_message(max_token, text, chat_id=max_chat)
             if webhook:
                 import httpx
 

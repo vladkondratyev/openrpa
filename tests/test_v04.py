@@ -709,3 +709,179 @@ def test_robot_syncs_packages(client, live_server):
     finally:
         agent.stop_event.set()
         client.delete("/api/packages/greet_pkg")
+
+
+# ---------------------------------------------------------------- ЭДО и MAX (заглушки HTTP)
+import httpx as _httpx  # noqa: E402
+
+
+def _run_block(btype, params, ctx=None, variables=None, handle="out"):
+    from rpa_engine import Context, run_process
+    ctx = ctx or Context()
+    ctx.vars.update(variables or {})
+    d = {"nodes": [{"id": "s", "type": "core.start", "params": {}}, {"id": "b", "type": btype, "params": params},
+                   {"id": "e", "type": "core.end", "params": {}}],
+         "edges": [{"source": "s", "sourceHandle": "out", "target": "b"}, {"source": "b", "sourceHandle": handle, "target": "e"}]}
+    return run_process(d, None, ctx), ctx
+
+
+def test_sbis_blocks(monkeypatch, tmp_path):
+    from rpa_engine.blocks import edo
+    calls = []
+
+    def handler(req):
+        body = json.loads(req.content) if req.content else {}
+        calls.append((req.url.path, body.get("method"), req.headers.get("X-SBISSessionID"), req.headers.get("content-type")))
+        if req.url.path == "/auth/service/":
+            assert body["jsonrpc"] == "2.0" and body["params"] == {"Параметр": {"Логин": "robot", "Пароль": "pw"}}
+            return _httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": f"sess-{len(calls)}"})
+        if req.url.host == "files.sbis.test":
+            return _httpx.Response(200, content=b"<xml/>")
+        if body["method"] == "СБИС.СписокДокументов":
+            if req.headers["X-SBISSessionID"] == "sess-1":
+                return _httpx.Response(401, json={"error": {"message": "expired"}})  # сессия истекла → повторный вход
+            page = int(body["params"]["Фильтр"]["Навигация"]["Страница"])
+            docs = [{"Идентификатор": f"d{page}", "Тип": "ДокОтгрВх", "Дата": "01.11.2026", "Номер": str(page),
+                     "Контрагент": {"СвЮЛ": {"ИНН": "7707083893", "Название": "ООО Поставщик"}},
+                     "Состояние": {"Код": 7, "Название": "Выполнение завершено успешно"}}]
+            return _httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {
+                "Документ": docs, "Навигация": {"ЕстьЕще": "Да" if page == 0 else "Нет"}}})
+        if body["method"] == "СБИС.ПрочитатьДокумент":
+            return _httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "result": {"Документ": {"Вложение": [
+                {"Название": "УПД", "Файл": {"Имя": "upd.xml", "Ссылка": "https://files.sbis.test/upd.xml"}}]}}})
+        return _httpx.Response(200, json={"jsonrpc": "2.0", "id": 1, "error": {"message": "нет метода"}})
+
+    monkeypatch.setattr(edo, "_TRANSPORT", _httpx.MockTransport(handler))
+    monkeypatch.setenv("RPA_SECRET_SBIS_PASSWORD", "pw")
+    res, ctx = _run_block("sbis.documents", {"login": "robot", "password": "sbis_password", "type": "ДокОтгрВх",
+                                             "date_from": "2026-11-01", "result": "docs"})
+    assert res.status == "success", res.error
+    assert [d["id"] for d in ctx.vars["docs"]] == ["d0", "d1"]
+    assert ctx.vars["docs"][0]["counterparty_inn"] == "7707083893"
+    lists = [c for c in calls if c[1] == "СБИС.СписокДокументов"]
+    assert lists[0][2] == "sess-1" and lists[1][2] == "sess-3"  # 401 → новый вход → тот же запрос
+    assert lists[0][3].startswith("application/json-rpc")
+    res, ctx = _run_block("sbis.download", {"login": "robot", "password": "sbis_password", "doc_id": "d0",
+                                            "folder": str(tmp_path), "result": "files"})
+    assert res.status == "success", res.error
+    assert open(ctx.vars["files"][0], "rb").read() == b"<xml/>"
+    res, _ = _run_block("sbis.call", {"login": "robot", "password": "sbis_password", "method": "СБИС.Нет",
+                                      "params": "{}", "result": "r"})
+    assert res.status == "failed" and "нет метода" in res.error
+
+
+def test_diadoc_blocks(monkeypatch, tmp_path):
+    from rpa_engine import Context
+    from rpa_engine.blocks import edo
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        assert req.headers["Authorization"] == "Bearer at-1" and req.url.host == "diadoc-api.kontur.ru"
+        if req.url.path == "/GetMyOrganizations":
+            return _httpx.Response(200, json={"Organizations": [{"Inn": "6663003127", "ShortName": "Банк",
+                                                                 "Boxes": [{"BoxId": "box-1", "Title": "Банк"}]}]})
+        if req.url.path == "/V3/GetDocuments":
+            after = req.url.params.get("afterIndexKey")
+            doc = {"MessageId": "m2" if after else "m1", "EntityId": "e1", "IndexKey": "k2" if after else "k1",
+                   "DocumentNumber": "15", "DocumentDate": "01.11.2026", "FileName": "upd.xml"}
+            return _httpx.Response(200, json={"Documents": [doc], "HasMoreResults": not after})
+        if req.url.path == "/V4/GetEntityContent":
+            return _httpx.Response(200, content=b"%PDF-1.7")
+        return _httpx.Response(404)
+
+    class Orch:
+        asked = 0
+
+        def oauth_token(self, provider):
+            Orch.asked += 1
+            assert provider == "diadoc"
+            return "at-1"
+
+    monkeypatch.setattr(edo, "_TRANSPORT", _httpx.MockTransport(handler))
+    ctx = Context(orchestrator=Orch())
+    res, ctx = _run_block("diadoc.documents", {"category": "Any.Inbound", "result": "docs"}, ctx)
+    assert res.status == "success", res.error
+    assert [d["message_id"] for d in ctx.vars["docs"]] == ["m1", "m2"] and ctx.vars["docs"][0]["box_id"] == "box-1"
+    gd = [r for r in seen if r.url.path == "/V3/GetDocuments"]
+    assert gd[0].url.params["filterCategory"] == "Any.Inbound" and gd[1].url.params["afterIndexKey"] == "k1"
+    assert Orch.asked == 1  # токен один на запуск
+    path = str(tmp_path / "doc.pdf")
+    res, ctx = _run_block("diadoc.download", {"box_id": "box-1", "message_id": "m1", "entity_id": "e1", "path": path}, ctx)
+    assert res.status == "success" and open(path, "rb").read() == b"%PDF-1.7"
+
+
+def test_diadoc_token_rotation(client, monkeypatch):
+    import orchestrator.oauth_tokens as ot
+    from orchestrator.models import SessionLocal, Secret
+    from orchestrator.security import decrypt
+    for k, v in (("client_id", "cid"), ("client_secret", "csec"), ("refresh_token", "rt-1")):
+        client.put(f"/api/secrets/diadoc_{k}", json={"name": f"diadoc_{k}", "value": v})
+    posts = []
+
+    def post(url, data=None, timeout=None):
+        posts.append(data)
+        n = len(posts)
+        return _httpx.Response(200, json={"access_token": f"at-{n}", "token_type": "Bearer", "expires_in": 86400,
+                                          "refresh_token": f"rt-{n + 1}"}, request=_httpx.Request("POST", url))
+
+    monkeypatch.setattr(ot.httpx, "post", post)
+    ot._cache.clear()
+    r1 = client.post("/api/agent/oauth/diadoc/token", json={"job_id": 1}).json()
+    r2 = client.post("/api/agent/oauth/diadoc/token", json={"job_id": 2}).json()
+    assert r1 == r2 == {"access_token": "at-1"} and len(posts) == 1  # второй раз — из кэша
+    assert posts[0] == {"grant_type": "refresh_token", "client_id": "cid", "client_secret": "csec", "refresh_token": "rt-1"}
+    with SessionLocal() as db:
+        saved = db.query(Secret).filter(Secret.name == "diadoc_refresh_token").one()
+        assert decrypt(saved.value_enc) == "rt-2"  # новый refresh-токен сохранён — старый одноразовый
+
+
+def test_max_send_and_wait(monkeypatch, tmp_path):
+    from rpa_engine.blocks import max_
+    sent, answered = [], []
+    state = {"not_ready": 1}
+
+    def handler(req):
+        assert req.headers.get("Authorization") == "bot-token" or req.url.host == "upload.max.test"
+        if req.url.path == "/uploads":
+            assert req.url.params["type"] == "file"
+            return _httpx.Response(200, json={"url": "https://upload.max.test/u/1", "token": "ft-1"})
+        if req.url.host == "upload.max.test":
+            return _httpx.Response(200, json={})
+        if req.url.path == "/messages":
+            body = json.loads(req.content)
+            if body.get("attachments") and state["not_ready"]:
+                state["not_ready"] -= 1
+                return _httpx.Response(400, json={"code": "attachment.not.ready", "message": "wait"})
+            sent.append((dict(req.url.params), body))
+            return _httpx.Response(200, json={"message": {"body": {"mid": "mid-1", "text": body["text"]}}})
+        if req.url.path == "/updates":
+            return _httpx.Response(200, json={"marker": 5, "updates": [
+                {"update_type": "message_callback", "callback": {"callback_id": "cb-1", "payload": "ok",
+                                                                 "user": {"user_id": 7, "name": "Анна"}},
+                 "message": {"body": {"mid": "mid-1"}}}]})
+        if req.url.path == "/answers":
+            answered.append((req.url.params["callback_id"], json.loads(req.content)))
+            return _httpx.Response(200, json={"success": True})
+        return _httpx.Response(404, json={"code": "not.found"})
+
+    monkeypatch.setattr(max_, "_TRANSPORT", _httpx.MockTransport(handler))
+    monkeypatch.setattr(max_.time, "sleep", lambda s: None)
+    monkeypatch.setenv("RPA_SECRET_MAX_BOT", "bot-token")
+    f = tmp_path / "отчёт.pdf"
+    f.write_bytes(b"%PDF")
+    res, ctx = _run_block("max.send", {"token": "max_bot", "chat_id": "-100", "text": "Платёж 2,5 млн — согласуйте",
+                                       "buttons": "Согласовать=ok | Отклонить=no", "file": str(f), "result": "mid"})
+    assert res.status == "success", res.error
+    params, body = sent[0]
+    assert params == {"chat_id": "-100"} and ctx.vars["mid"] == "mid-1"
+    assert body["attachments"][0] == {"type": "file", "payload": {"token": "ft-1"}}
+    assert body["attachments"][1]["payload"]["buttons"] == [[{"type": "callback", "text": "Согласовать", "payload": "ok"},
+                                                            {"type": "callback", "text": "Отклонить", "payload": "no"}]]
+    res, ctx = _run_block("max.wait_button", {"token": "max_bot", "message": "mid-1", "timeout": 1,
+                                              "answer": "✅ {payload} ({user})", "result": "choice"},
+                          handle="pressed")
+    assert res.status == "success", res.error
+    assert ctx.vars["choice"] == {"payload": "ok", "user_id": 7, "user": "Анна"}
+    assert answered == [("cb-1", {"message": {"text": "✅ ok (Анна)"}})]
+    assert max_.api() == "https://platform-api2.max.ru"

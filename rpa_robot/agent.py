@@ -259,6 +259,10 @@ class OrchestratorClient:
     def task_cancel(self, task_id: int) -> Dict[str, Any]:
         return self._ok(self.http.post(f"/api/agent/tasks/{task_id}/cancel")).json()
 
+    def oauth_token(self, provider: str) -> str:
+        """Токен доступа к внешней системе (Диадок): обновляет и хранит оркестратор."""
+        return self._ok(self.http.post(f"/api/agent/oauth/{provider}/token", json={"job_id": self.job_id})).json()["access_token"]
+
     def selector_fix(self, fix: Dict[str, Any]) -> None:
         self._ok(self.http.post(f"/api/agent/jobs/{self.job_id}/selector-fixes", json=fix))
 

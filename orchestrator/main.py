@@ -458,6 +458,7 @@ from .mcp import router as mcp_router  # noqa: E402
 from .sso import router as sso_router  # noqa: E402
 from .remote_debug import router as remote_debug_router  # noqa: E402
 from .marketplace import router as marketplace_router  # noqa: E402
+from .oauth_tokens import router as oauth_router  # noqa: E402
 
 app.include_router(extra_router)
 app.include_router(v03_router)
@@ -466,6 +467,7 @@ app.include_router(mcp_router)
 app.include_router(sso_router)
 app.include_router(remote_debug_router)
 app.include_router(marketplace_router)
+app.include_router(oauth_router)
 
 # ---------------------------------------------------------------- веб-интерфейс
 if FRONTEND_DIST.exists():
