@@ -1,0 +1,34 @@
+# Правила оповещений Prometheus для GebRPA (rule_files: [gebrpa-alerts.yml]).
+groups:
+  - name: gebrpa
+    rules:
+      - alert: GebRPAOrchestratorDown
+        expr: up{job="gebrpa"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations: {summary: "Оркестратор GebRPA недоступен"}
+      - alert: GebRPARobotOffline
+        expr: gebrpa_robot_up == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "Робот {{ $labels.robot }} не на связи 10 минут"}
+      - alert: GebRPAJobsWaiting
+        expr: gebrpa_job_queue_wait_seconds > 900
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Запуск ждёт свободного робота больше 15 минут"}
+      - alert: GebRPAQueueSLA
+        expr: gebrpa_queue_sla_overdue > 0
+        for: 5m
+        labels: {severity: warning}
+        annotations: {summary: "Очередь {{ $labels.queue }}: {{ $value }} элементов с нарушенным SLA"}
+      - alert: GebRPAFailuresHigh
+        expr: sum by (process) (gebrpa_jobs_finished_24h{status="failed"}) / sum by (process) (gebrpa_jobs_finished_24h) > 0.2
+        for: 30m
+        labels: {severity: warning}
+        annotations: {summary: "Процесс {{ $labels.process }}: больше 20% неудачных запусков за сутки"}
+      - alert: GebRPASiemBacklog
+        expr: gebrpa_siem_queue > 100
+        for: 10m
+        labels: {severity: warning}
+        annotations: {summary: "События аудита копятся: SIEM недоступен"}

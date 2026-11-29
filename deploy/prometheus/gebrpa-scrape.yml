@@ -1,0 +1,11 @@
+# Фрагмент prometheus.yml: сбор метрик оркестратора GebRPA.
+# Токен — переменная RPA_METRICS_TOKEN оркестратора (или API-токен пользователя с ролью «наблюдатель»).
+scrape_configs:
+  - job_name: gebrpa
+    scheme: https
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/gebrpa.token
+    static_configs:
+      - targets: ["rpa.company.ru"]
