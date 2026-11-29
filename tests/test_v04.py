@@ -885,3 +885,90 @@ def test_max_send_and_wait(monkeypatch, tmp_path):
     assert ctx.vars["choice"] == {"payload": "ok", "user_id": 7, "user": "Анна"}
     assert answered == [("cb-1", {"message": {"text": "✅ ok (Анна)"}})]
     assert max_.api() == "https://platform-api2.max.ru"
+
+
+# ---------------------------------------------------------------- поиск процессов
+def test_mask_title():
+    from rpa_robot.discovery import mask_title
+    assert mask_title("Платёжное поручение № 4517 от 29.11.2026 — 1С:Предприятие") == "Платёжное поручение № # от # — 1С:Предприятие"
+    assert "@" in mask_title("Входящие — ivanova@bank.ru") and "ivanova" not in mask_title("Входящие — ivanova@bank.ru")
+    assert "7707083893" not in mask_title("Контрагент ИНН 7707083893") and "+7 (495)" not in mask_title("звонок +7 (495) 123-45-67")
+    assert "10231" not in mask_title("Счёт INV10231.pdf")
+
+
+def test_collector_merges_and_idles():
+    from rpa_robot.discovery import Collector
+    seq = iter([("excel", "a.xlsx")] * 3 + [("chrome", "Банк")] * 2 + [("chrome", "Банк")])
+    clock = iter([0, 2, 4, 6, 8, 1000])
+    col = Collector("u", probe=lambda: next(seq), clock=lambda: next(clock), idle_after=300)
+    for _ in range(6):
+        col.tick()
+    ev = col.flush()
+    assert [(e["app"], e["duration"]) for e in ev] == [("excel", 6.0), ("chrome", 2.0)]  # простой > 5 мин обрывает интервал
+
+
+def _synthetic_events(user="anna@corp"):
+    import random
+    rnd = random.Random(1)
+    t0 = time.time() - 3 * 86400
+    ev, t = [], t0
+    chain = [("OUTLOOK.EXE", "Входящие — Выписки"), ("1cv8.exe", "Платёжное поручение № # — 1С"),
+             ("EXCEL.EXE", "реестр.xlsx"), ("chrome.exe", "Банк-клиент — Платежи")]
+    noise = [("Telegram.exe", "Чаты"), ("WINWORD.EXE", "Договор.docx"), ("explorer.exe", "Документы")]
+    for day in range(2):
+        t = t0 + day * 86400
+        for rep in range(8):
+            for app, title in chain:
+                d = rnd.randint(40, 70)
+                ev.append({"user": user, "ts": t, "duration": d, "app": app, "title": title})
+                t += d
+            for _ in range(2):
+                app, title = rnd.choice(noise)
+                d = rnd.randint(30, 200)
+                ev.append({"user": user, "ts": t, "duration": d, "app": app, "title": title})
+                t += d
+        for _ in range(3):  # пинг-понг Excel ↔ браузер
+            for k in range(6):
+                app = "EXCEL.EXE" if k % 2 == 0 else "chrome.exe"
+                ev.append({"user": user, "ts": t, "duration": 15, "app": app, "title": "сверка" if k % 2 == 0 else "портал"})
+                t += 15
+            ev.append({"user": user, "ts": t, "duration": 60, "app": "Telegram.exe", "title": "Чаты"})
+            t += 60
+    return ev
+
+
+def test_discovery_analysis(client):
+    client.delete("/api/discovery/events")
+    r = client.post("/api/discovery/events", json={"events": _synthetic_events()})
+    assert r.status_code == 200 and r.json()["accepted"] > 0
+    a = client.get("/api/discovery/analysis?days=7&min_count=5").json()
+    top = a["sequences"][0]
+    assert [s["app"] for s in top["steps"]] == ["OUTLOOK.EXE", "1cv8.exe", "EXCEL.EXE", "chrome.exe"]
+    assert top["count"] == 16 and top["users"] == 1 and top["hours_per_month"] > 5
+    assert any("1С" in s for s in top["suggest"]) and any("Excel" in s for s in top["suggest"])
+    pp = a["pingpong"][0]
+    assert sorted(pp["apps"]) == ["EXCEL.EXE", "chrome.exe"] and pp["episodes"] >= 6
+    assert a["users"][0]["name"] == "Сотрудник 1"  # псевдоним, не «anna@corp»
+    assert "anna@corp" not in json.dumps(a, ensure_ascii=False)
+    revealed = client.get("/api/discovery/analysis?days=7&reveal=true").json()
+    assert revealed["users"][0]["name"] == "anna@corp"
+
+
+def test_discovery_permissions_and_erase(client):
+    client.post("/api/users", json={"username": "disc-dev", "password": "pass-12345", "role": "developer"})
+    tok = client.post("/api/auth/login", json={"username": "disc-dev", "password": "pass-12345"}, headers={}).json()["token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    assert client.get("/api/discovery/analysis", headers=h).status_code == 200
+    assert client.get("/api/discovery/analysis?reveal=true", headers=h).status_code == 403
+    assert client.post("/api/discovery/events", json={"events": []}, headers=h).status_code == 403  # приём — токен робота
+    client.post("/api/discovery/events", json={"events": _synthetic_events("boris")[:5]})
+    assert client.delete("/api/discovery/events?user=boris").json()["deleted"] == 5
+
+
+def test_roi():
+    from orchestrator.discovery import RoiIn, roi
+    r = roi(RoiIn(hours_per_month=40, hour_cost=1000, automation_share=0.8, dev_days=5, day_cost=20000,
+                  support_hours_per_month=2, infra_per_month=0))
+    assert r["saved_hours_per_month"] == 32 and r["monthly_savings"] == 30000 and r["one_time_cost"] == 100000
+    assert r["payback_months"] == 3.3 and r["first_year"] == 260000
+    assert roi(RoiIn(hours_per_month=1, hour_cost=100, dev_days=10, day_cost=1000))["payback_months"] is None

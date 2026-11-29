@@ -337,3 +337,18 @@ tr.overdue td { background: #fef2f2; }
 .market-card .chip { font-size: 12px; padding: 2px 10px; cursor: default; }
 .package-code { max-height: 55vh; overflow: auto; background: var(--surface-2); padding: 12px; border-radius: var(--radius); font-size: 12px; white-space: pre; }
 label.button { cursor: pointer; display: inline-flex; align-items: center; }
+
+.chain { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.chain-step { font-size: 12px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chain-step + .chain-step::before { content: "→ "; color: var(--muted, #94a3b8); }
+.bars { display: grid; gap: 6px; max-width: 760px; }
+.bar-row { display: grid; grid-template-columns: 180px 1fr 60px; gap: 10px; align-items: center; }
+.bar-track { height: 10px; background: var(--surface-2); border-radius: 99px; overflow: hidden; }
+.bar-fill { display: block; height: 100%; background: var(--accent); border-radius: 99px; }
+.roi { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 24px; align-items: start; }
+@media (max-width: 900px) { .roi { grid-template-columns: 1fr; } }
+.roi-result { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.roi-result > div { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 12px 14px; display: grid; gap: 2px; }
+.roi-result b { font-size: 20px; }
+.roi-result .pos { color: #15803d; } .roi-result .neg { color: #b91c1c; }
+.field.inline { display: inline-grid; max-width: 180px; }

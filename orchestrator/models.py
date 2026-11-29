@@ -322,6 +322,17 @@ class BlockPackage(Base):
     installed_at = Column(DateTime, default=utcnow)
 
 
+class DiscoveryEvent(Base):
+    """Поиск процессов: интервал работы в одном окне (приложение + замаскированный заголовок)."""
+    __tablename__ = "discovery_events"
+    id = Column(Integer, primary_key=True)
+    user = Column(String(100), index=True, nullable=False)
+    ts = Column(DateTime, index=True, nullable=False)
+    duration = Column(Integer, default=0)  # секунд
+    app = Column(String(200), default="")
+    title = Column(String(300), default="")
+
+
 _MIGRATIONS = {
     "processes": {"minutes_saved": "INTEGER DEFAULT 0"},
     "jobs": {"queue_id": "INTEGER", "started_by": "VARCHAR(200)"},

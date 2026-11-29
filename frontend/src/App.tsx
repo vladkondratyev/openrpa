@@ -8,6 +8,7 @@ import JobDetail from "./pages/JobDetail";
 import Jobs from "./pages/Jobs";
 import Models from "./pages/Models";
 import Marketplace from "./pages/Marketplace";
+import Discovery from "./pages/Discovery";
 import OcrTemplates from "./pages/OcrTemplates";
 import Processes from "./pages/Processes";
 import Queues from "./pages/Queues";
@@ -51,6 +52,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
     title: "Эксплуатация",
     items: [
       { href: "#/analytics", label: "Аналитика", match: ["#/analytics"] },
+      { href: "#/discovery", label: "Поиск процессов", match: ["#/discovery"], role: "developer" },
       { href: "#/robots", label: "Роботы", match: ["#/robots"] },
     ],
   },
@@ -121,6 +123,7 @@ export default function App() {
   else if (parts[0] === "models") page = <Models me={me} />;
   else if (parts[0] === "ocr") page = <OcrTemplates />;
   else if (parts[0] === "marketplace") page = <Marketplace me={me} />;
+  else if (parts[0] === "discovery") page = <Discovery me={me} />;
   else if (parts[0] === "users") page = <Users />;
   else if (parts[0] === "audit") page = <Audit />;
   else page = <Processes />;

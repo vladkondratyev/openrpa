@@ -62,7 +62,22 @@ def main() -> int:
     ins.add_argument("--window", default="")
     ins.add_argument("--depth", type=int, default=6)
 
+    dis = sub.add_parser("discover", help="поиск процессов для автоматизации: сбор активных окон (только с согласия)")
+    dis.add_argument("--server", default=os.environ.get("RPA_SERVER", "http://localhost:8000"))
+    dis.add_argument("--token", default=os.environ.get("RPA_TOKEN", ""))
+    dis.add_argument("--user", required=True, help="метка сотрудника или рабочего места (в отчётах — псевдоним)")
+    dis.add_argument("--consent", action="store_true",
+                     help="подтверждаю, что у сотрудника есть письменное согласие на сбор (обязательно)")
+
     args = parser.parse_args()
+    if args.cmd == "discover":
+        if not args.consent:
+            print("Сбор данных о работе сотрудника возможен только с его согласия (152-ФЗ, ТК РФ).\n"
+                  "Получите письменное согласие и запустите с флагом --consent.", file=sys.stderr)
+            return 2
+        from .discovery import run as discover_run
+
+        return discover_run(args.server, args.token, args.user)
     if args.cmd == "record":
         from .recorder import main as record_main
 
