@@ -3,12 +3,14 @@
   python -m orchestrator create-user admin --role admin       # пароль спросит
   python -m orchestrator export ./processes [--git]            # процессы в JSON-файлы (+ коммит в Git)
   python -m orchestrator import ./processes                    # загрузить JSON-файлы процессов
+  python -m orchestrator mcp-stdio --server https://rpa.company.ru --token …   # MCP для Claude Desktop и др.
 """
 from __future__ import annotations
 
 import argparse
 import getpass
 import json
+import os
 import re
 import subprocess
 import sys
@@ -32,7 +34,18 @@ def main() -> int:
     e.add_argument("--git", action="store_true", help="сделать коммит, если папка — Git-репозиторий")
     i = sub.add_parser("import", help="загрузить процессы из папки")
     i.add_argument("folder")
+    m = sub.add_parser("mcp-stdio", help="MCP-сервер через stdio (мост к /mcp оркестратора)")
+    m.add_argument("--server", default=os.environ.get("RPA_SERVER", "http://localhost:8000"))
+    m.add_argument("--token", default=os.environ.get("RPA_API_TOKEN", ""),
+                   help="API-токен пользователя (или переменная RPA_API_TOKEN)")
+    m.add_argument("--insecure", action="store_true", help="не проверять TLS-сертификат (только для тестов)")
     args = ap.parse_args()
+    if args.cmd == "mcp-stdio":
+        from .mcp import stdio_bridge
+        if not args.token:
+            print("Укажите --token или переменную RPA_API_TOKEN", file=sys.stderr)
+            return 2
+        return stdio_bridge(args.server, args.token, verify=not args.insecure)
     init_db()
     db = SessionLocal()
     try:

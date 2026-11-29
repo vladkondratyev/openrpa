@@ -451,10 +451,12 @@ def _json(data: Dict[str, Any]) -> Response:
 from .api_extra import router as extra_router  # noqa: E402
 from .api_v03 import router as v03_router  # noqa: E402
 from .observability import router as observability_router  # noqa: E402
+from .mcp import router as mcp_router  # noqa: E402
 
 app.include_router(extra_router)
 app.include_router(v03_router)
 app.include_router(observability_router)
+app.include_router(mcp_router)
 
 # ---------------------------------------------------------------- веб-интерфейс
 if FRONTEND_DIST.exists():

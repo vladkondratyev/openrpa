@@ -141,3 +141,110 @@ def test_siem_down_does_not_block_api(client, monkeypatch):
     assert r.status_code == 401 and time.time() - t < 2
     assert SIEM.backlog() >= 0
     monkeypatch.delenv("RPA_SIEM_URL")
+
+
+# ---------------------------------------------------------------- MCP
+def rpc(client, method, params=None, mid=1, headers=None):
+    r = client.post("/mcp", json={"jsonrpc": "2.0", "id": mid, "method": method, "params": params or {}},
+                    headers=headers or {})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+CALC = {"variables": [{"name": "n", "default": 1}], "outputs": ["x"],
+        "nodes": [{"id": "s", "type": "core.start", "params": {}},
+                  {"id": "a", "type": "core.set_variable", "params": {"name": "x", "value": "{{ n * 2 }}"}},
+                  {"id": "e", "type": "core.end", "params": {}}],
+        "edges": [{"source": "s", "sourceHandle": "out", "target": "a"},
+                  {"source": "a", "sourceHandle": "out", "target": "e"}]}
+
+
+def test_mcp_protocol(client):
+    init = rpc(client, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                                      "clientInfo": {"name": "test", "version": "1"}})["result"]
+    assert init["protocolVersion"] == "2025-06-18" and init["capabilities"]["tools"] is not None
+    assert init["serverInfo"]["name"] == "gebrpa"
+    r = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+    assert r.status_code == 202
+    tools = {t["name"]: t for t in rpc(client, "tools/list")["result"]["tools"]}
+    assert {"list_processes", "get_process", "run_process", "get_job", "cancel_job", "add_queue_items"} <= set(tools)
+    assert tools["run_process"]["annotations"]["destructiveHint"] is True
+    assert tools["list_processes"]["annotations"]["readOnlyHint"] is True
+    assert rpc(client, "nope")["error"]["code"] == -32601
+    assert client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping"},
+                       headers={"Authorization": ""}).status_code == 401
+
+
+def test_mcp_tools_and_permissions(client):
+    name = f"Удвоить число {time.time_ns()}"
+    client.post("/api/processes", json={"name": name, "description": "умножает n на 2", "definition": CALC})
+    found = rpc(client, "tools/call", {"name": "list_processes", "arguments": {"query": "удвоить"}})["result"]
+    assert not found["isError"] and any(p["name"] == name for p in found["structuredContent"]["processes"])
+    info = rpc(client, "tools/call", {"name": "get_process", "arguments": {"process": name}})["result"]["structuredContent"]
+    assert info["inputs"] == [{"name": "n", "default": 1}] and info["outputs"] == ["x"]
+    bad = rpc(client, "tools/call", {"name": "run_process", "arguments": {"process": name, "inputs": {"zzz": 1}}})["result"]
+    assert bad["isError"] and "zzz" in bad["content"][0]["text"]
+    queued = rpc(client, "tools/call", {"name": "run_process",
+                                        "arguments": {"process": name, "inputs": {"n": 4}, "wait": False, "tags": ["nobody"]}})
+    job_id = queued["result"]["structuredContent"]["job_id"]
+    got = rpc(client, "tools/call", {"name": "get_job", "arguments": {"job_id": job_id}})["result"]["structuredContent"]
+    assert got["status"] == "queued"
+    cancel = rpc(client, "tools/call", {"name": "cancel_job", "arguments": {"job_id": job_id}})["result"]["structuredContent"]
+    assert cancel["status"] == "cancelled"
+    audit = client.get("/api/audit").json()
+    rows = audit if isinstance(audit, list) else audit.get("items", [])
+    assert any(r["action"] == "mcp.run" for r in rows)
+    # наблюдатель может смотреть, но не запускать
+    client.post("/api/users", json={"username": "mcp-viewer", "password": "pass-12345", "role": "viewer"})
+    tok = client.post("/api/auth/login", json={"username": "mcp-viewer", "password": "pass-12345"}, headers={}).json()["token"]
+    vh = {"Authorization": f"Bearer {tok}"}
+    assert not rpc(client, "tools/call", {"name": "list_robots", "arguments": {}}, headers=vh)["result"]["isError"]
+    denied = rpc(client, "tools/call", {"name": "run_process", "arguments": {"process": name}}, headers=vh)["result"]
+    assert denied["isError"] and "оператор" in denied["content"][0]["text"]
+
+
+@pytest.fixture(scope="module")
+def live_server(client):
+    import uvicorn
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    port = s.getsockname()[1]
+    s.close()
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", lifespan="off"))
+    threading.Thread(target=server.run, daemon=True).start()
+    assert _wait(lambda: server.started, 10)
+    yield f"http://127.0.0.1:{port}"
+    server.should_exit = True
+
+
+def test_mcp_end_to_end_stdio_with_robot(client, live_server):
+    import subprocess
+    import sys
+    from rpa_robot.agent import Agent
+
+    name = f"MCP сквозной {time.time_ns()}"
+    client.post("/api/processes", json={"name": name, "definition": CALC})
+    agent = Agent(live_server, "mcp-robot", ["mcp-e2e"], token="test-token", poll_interval=0.2)
+    threading.Thread(target=agent.run_forever, daemon=True).start()
+    bridge = subprocess.Popen([sys.executable, "-m", "orchestrator", "mcp-stdio", "--server", live_server,
+                               "--token", "test-token"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              text=True, cwd=os.path.dirname(os.path.dirname(__file__)))
+    try:
+        def send(msg):
+            bridge.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+            bridge.stdin.flush()
+
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}})
+        assert json.loads(bridge.stdout.readline())["result"]["serverInfo"]["name"] == "gebrpa"
+        send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        send({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "run_process", "arguments": {"process": name, "inputs": {"n": 21}, "tags": ["mcp-e2e"],
+                                                 "timeout_seconds": 30}}})
+        res = json.loads(bridge.stdout.readline())
+        out = res["result"]["structuredContent"]
+        assert res["id"] == 2 and out["status"] == "success", res
+        assert out["outputs"] == {"x": 42} and out["robot"] == "mcp-robot"
+    finally:
+        agent.stop_event.set()
+        bridge.stdin.close()
+        bridge.wait(timeout=10)
