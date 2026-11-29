@@ -18,8 +18,14 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, BlockDef, Definition, fetchBlob, fmtTime, ParamDef, Process } from "../api";
 import { navigate } from "../App";
 import { parseValue, RunDialog, showValue } from "../components";
+import { DebugPanel, DebugState, TestCase, TestsSection } from "./DebugPanel";
 
-type BlockData = { blockType: string; params: Record<string, unknown>; label?: string; invalid?: boolean };
+type Mock = { output?: string; vars?: Record<string, unknown>; error?: string };
+type BlockData = {
+  blockType: string; params: Record<string, unknown>; label?: string; invalid?: boolean; mock?: Mock;
+  breakpoint?: boolean; dbg?: "current" | "visited" | "failed";
+};
+type SelectorFix = { id: number; node_id: string; old: string; new: string; reason: string; hits: number; created_at: string };
 type BlockNode = Node<BlockData, "block">;
 
 const CatalogCtx = createContext<Record<string, BlockDef>>({});
@@ -70,10 +76,12 @@ function BlockNodeView({ data, selected }: NodeProps<BlockNode>) {
   const outputs = def?.outputs || [];
   const isStart = data.blockType === "core.start";
   return (
-    <div className={`block-node ${selected ? "selected" : ""} ${data.invalid ? "invalid" : ""}`}>
+    <div className={`block-node ${selected ? "selected" : ""} ${data.invalid ? "invalid" : ""} ${data.dbg ? "dbg-" + data.dbg : ""}`}>
       {!isStart && <Handle type="target" position={Position.Left} id="in" />}
       <div className="block-head" style={{ background: color }}>
+        {data.breakpoint && <span className="bp-dot" title="Точка останова" />}
         {def?.title || data.blockType}
+        {data.mock && <span className="mock-chip" title="Своя заглушка для пробного запуска">заглушка</span>}
       </div>
       <div className="block-body">
         {data.label && <div className="block-label">{data.label}</div>}
@@ -109,7 +117,7 @@ function toFlow(def: Definition): { nodes: BlockNode[]; edges: Edge[] } {
       id: n.id,
       type: "block",
       position: n.position || { x: 80 + i * 260, y: 160 },
-      data: { blockType: n.type, params: n.params || {}, label: n.label },
+      data: { blockType: n.type, params: n.params || {}, label: n.label, ...(n.mock ? { mock: n.mock } : {}) },
     })),
     edges: def.edges.map((e) => ({
       id: e.id || `e-${e.source}-${e.sourceHandle || "out"}`,
@@ -126,10 +134,13 @@ function fromFlow(nodes: BlockNode[], edges: Edge[], base: Definition): Definiti
   return {
     variables: base.variables,
     outputs: base.outputs,
+    ...(base.settings && Object.keys(base.settings).length ? { settings: base.settings } : {}),
+    ...(base.tests && base.tests.length ? { tests: base.tests } : {}),
     nodes: nodes.map((n) => ({
       id: n.id,
       type: n.data.blockType,
       ...(n.data.label ? { label: n.data.label } : {}),
+      ...(n.data.mock ? { mock: n.data.mock } : {}),
       params: n.data.params,
       position: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
     })),
@@ -157,6 +168,15 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
   const [running, setRunning] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [secretNames, setSecretNames] = useState<string[]>([]);
+  const [debugOpen, setDebugOpen] = useState(false);
+  const [debugState, setDebugState] = useState<DebugState | null>(null);
+  const [fixes, setFixes] = useState<SelectorFix[]>([]);
+  const [fixesOpen, setFixesOpen] = useState(false);
+  const loadFixes = () => api<SelectorFix[]>(`/api/selector-fixes?process_id=${processId}`).then(setFixes).catch(() => {});
+  useEffect(() => {
+    loadFixes();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [processId]);
   useEffect(() => {
     api<{ name: string }[]>("/api/secrets").then((l) => setSecretNames(l.map((x) => x.name))).catch(() => {});
   }, []);
@@ -181,7 +201,7 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
           const target = focusNode && f.nodes.find((n) => n.id === focusNode);
           if (target) flow.setCenter(target.position.x + 110, target.position.y + 40, { zoom: 1.2 });
           else flow.fitView({ padding: 0.2, maxZoom: 1.1 });
-        }, 50);
+        }, 250);
       })
       .catch((e) => setLoadError((e as Error).message));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -309,6 +329,38 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
+  // подсветка отладки: текущий блок, пройденные, упавший
+  useEffect(() => {
+    const visited = new Set((debugState?.trace || []).map((t) => t.node));
+    const live = debugState && (debugState.status === "running" || debugState.status === "paused");
+    setNodes((nds) => nds.map((n) => {
+      const dbg: BlockData["dbg"] = !debugState ? undefined
+        : n.id === debugState.failed_node ? "failed"
+        : live && n.id === debugState.node ? "current"
+        : visited.has(n.id) ? "visited" : undefined;
+      return n.data.dbg === dbg ? n : { ...n, data: { ...n.data, dbg } };
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debugState]);
+
+  const breakpoints = nodes.filter((n) => n.data.breakpoint).map((n) => n.id);
+  const toggleBreakpoint = (id: string) =>
+    setNodes((nds) => nds.map((n) => (n.id === id ? { ...n, data: { ...n.data, breakpoint: !n.data.breakpoint } } : n)));
+
+  const applyFix = async (f: SelectorFix) => {
+    if (dirty && !confirm("Есть несохранённые изменения — они будут потеряны. Применить?")) return;
+    try {
+      await api(`/api/selector-fixes/${f.id}/apply`, { method: "POST" });
+      window.location.reload();
+    } catch (e) {
+      alert((e as Error).message);
+    }
+  };
+  const dismissFix = async (f: SelectorFix) => {
+    await api(`/api/selector-fixes/${f.id}/dismiss`, { method: "POST" });
+    loadFixes();
+  };
+
   const selected = nodes.filter((n) => n.selected);
   const current = selected.length === 1 ? selected[0] : null;
 
@@ -343,7 +395,9 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
           <span className="muted">v{proc.version}{dirty ? " · не сохранено" : ""}</span>
           <span className="spacer" />
           {status && <span className="muted">{status}</span>}
+          {fixes.length > 0 && <button className="warn-chip" onClick={() => setFixesOpen(true)}>Робот исправил селекторы: {fixes.length}</button>}
           <button className="secondary" onClick={check}>Проверить</button>
+          <button className="secondary" onClick={() => setDebugOpen(!debugOpen)}>🐞 Отладка</button>
           <button className="secondary" onClick={save} disabled={!dirty}>Сохранить</button>
           <button onClick={run}>▶ Запустить</button>
         </div>
@@ -351,6 +405,8 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
           <Palette catalog={catalog} onAdd={(t) => addBlock(t)} />
           <div className="canvas" ref={wrapper} onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
             <ReactFlow
+              onNodeDoubleClick={(_, n) => toggleBreakpoint(n.id)}
+              minZoom={0.15}
               nodes={nodes}
               edges={edges}
               nodeTypes={nodeTypes}
@@ -373,6 +429,16 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
               <Controls />
               <MiniMap pannable zoomable />
             </ReactFlow>
+            {debugOpen && (
+              <DebugPanel
+                processId={processId}
+                definition={definition}
+                breakpoints={breakpoints}
+                onState={setDebugState}
+                onClose={() => setDebugOpen(false)}
+                onSaveTest={(t) => { setMeta({ ...meta, tests: [...(meta.tests || []), t] }); markDirty(); setStatus("Тест добавлен — сохраните процесс"); }}
+              />
+            )}
           </div>
           <aside className="inspector">
             {errors.length > 0 && (
@@ -386,6 +452,7 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
                 node={current}
                 def={byType[current.data.blockType]}
                 onChange={(patch) => updateNode(current.id, patch)}
+                onBreakpoint={() => toggleBreakpoint(current.id)}
                 onDelete={() => {
                   setNodes((nds) => nds.filter((n) => n.id !== current.id));
                   setEdges((eds) => eds.filter((e) => e.source !== current.id && e.target !== current.id));
@@ -403,12 +470,46 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
                   setMeta(m);
                   markDirty();
                 }}
+                tests={
+                  <TestsSection
+                    processId={processId}
+                    tests={meta.tests || []}
+                    onChange={(t: TestCase[]) => { setMeta({ ...meta, tests: t }); markDirty(); }}
+                    beforeRun={async () => definition()}
+                  />
+                }
               />
             )}
           </aside>
         </div>
         <datalist id="known-vars">{knownVars.map((v) => <option key={v} value={v} />)}</datalist>
         <datalist id="known-secrets">{secretNames.map((v) => <option key={v} value={v} />)}</datalist>
+        {fixesOpen && (
+          <div className="modal-backdrop" onClick={() => setFixesOpen(false)}>
+            <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+              <h3>Самовосстановление селекторов</h3>
+              <p className="muted small">Робот не нашёл элемент по старому селектору и сам подобрал новый. Проверьте и примените — появится новая версия процесса.</p>
+              <table className="table compact">
+                <thead><tr><th>Блок</th><th>Было → стало</th><th>Почему</th><th>Раз</th><th /></tr></thead>
+                <tbody>
+                  {fixes.map((f) => (
+                    <tr key={f.id}>
+                      <td><a href={`#/designer/${processId}?node=${f.node_id}`} onClick={() => setFixesOpen(false)}>{nodes.find((n) => n.id === f.node_id)?.data.label || f.node_id}</a></td>
+                      <td className="code small"><s>{f.old}</s><br />{f.new}</td>
+                      <td className="small">{f.reason}</td>
+                      <td>{f.hits}</td>
+                      <td className="actions">
+                        <button className="small" onClick={() => applyFix(f)}>Применить</button>
+                        <button className="secondary small" onClick={() => dismissFix(f)}>Отклонить</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="row end"><button className="secondary" onClick={() => setFixesOpen(false)}>Закрыть</button></div>
+            </div>
+          </div>
+        )}
         {running && (
           <RunDialog
             processId={processId}
@@ -464,11 +565,13 @@ function NodeInspector({
   def,
   onChange,
   onDelete,
+  onBreakpoint,
 }: {
   node: BlockNode;
   def?: BlockDef;
   onChange: (patch: Partial<BlockData>) => void;
   onDelete: () => void;
+  onBreakpoint: () => void;
 }) {
   if (!def) return <div className="error-box">Неизвестный блок {node.data.blockType}</div>;
   const setParam = (name: string, value: unknown) => onChange({ params: { ...node.data.params, [name]: value } });
@@ -489,6 +592,11 @@ function NodeInspector({
           переменной <code>last_error</code>.
         </p>
       )}
+      <label className="field checkbox">
+        <input type="checkbox" checked={!!node.data.breakpoint} onChange={onBreakpoint} />
+        <span>Точка останова при отладке <small className="muted">(или двойной щелчок по блоку)</small></span>
+      </label>
+      <MockEditor def={def} mock={node.data.mock} onChange={(mock) => onChange({ mock })} />
       <div className="muted small">id: {node.id} · {def.type}</div>
       {node.data.blockType !== "core.start" && (
         <button className="danger small" onClick={onDelete}>Удалить блок</button>
@@ -567,7 +675,55 @@ function ParamField({ p, value, onChange }: { p: ParamDef; value: unknown; onCha
   );
 }
 
-function ProcessSettings({ proc, meta, onChange }: { proc: Process; meta: Definition; onChange: (p: Process, m: Definition) => void }) {
+function MockEditor({ def, mock, onChange }: { def: BlockDef; mock?: Mock; onChange: (m: Mock | undefined) => void }) {
+  const [open, setOpen] = useState(!!mock);
+  const [vars, setVars] = useState(mock?.vars ? JSON.stringify(mock.vars) : "");
+  const [bad, setBad] = useState(false);
+  if (def.type === "core.start" || def.type === "core.end") return null;
+  const outputs = [...def.outputs.map((o) => o.name), ...(def.error_output ? ["error"] : [])];
+  if (!open)
+    return <button className="link small" onClick={() => setOpen(true)}>+ Заглушка для пробного запуска</button>;
+  const set = (patch: Partial<Mock>) => {
+    const next = { ...(mock || {}), ...patch };
+    Object.keys(next).forEach((k) => (next as Record<string, unknown>)[k] === undefined && delete (next as Record<string, unknown>)[k]);
+    onChange(next);
+  };
+  return (
+    <fieldset className="mock-box">
+      <legend>Заглушка (пробный запуск и тесты)</legend>
+      <label className="field">
+        <span>Выход</span>
+        <select value={mock?.error ? "error" : mock?.output || ""} onChange={(e) => e.target.value === "error"
+          ? set({ error: mock?.error || "Имитация сбоя", output: undefined })
+          : set({ output: e.target.value || undefined, error: undefined })}>
+          <option value="">по умолчанию</option>
+          {outputs.map((o) => <option key={o} value={o}>{o === "error" ? "ошибка" : o}</option>)}
+        </select>
+      </label>
+      {mock?.error !== undefined && (
+        <label className="field"><span>Текст ошибки</span><input value={mock.error} onChange={(e) => set({ error: e.target.value })} /></label>
+      )}
+      <label className="field">
+        <span>Переменные (JSON)</span>
+        <textarea className={`code ${bad ? "invalid" : ""}`} rows={3} value={vars} placeholder='{"ответ": {"status": 200, "json": {"ok": true}}}'
+          onChange={(e) => {
+            setVars(e.target.value);
+            if (!e.target.value.trim()) { setBad(false); set({ vars: undefined }); return; }
+            try {
+              const v = JSON.parse(e.target.value);
+              setBad(false);
+              set({ vars: v });
+            } catch {
+              setBad(true);
+            }
+          }} />
+      </label>
+      <button className="link small" onClick={() => { onChange(undefined); setVars(""); setOpen(false); }}>убрать заглушку</button>
+    </fieldset>
+  );
+}
+
+function ProcessSettings({ proc, meta, onChange, tests }: { proc: Process; meta: Definition; onChange: (p: Process, m: Definition) => void; tests: React.ReactNode }) {
   const vars = meta.variables;
   const setVars = (v: Definition["variables"]) => onChange(proc, { ...meta, variables: v });
   return (
@@ -605,6 +761,17 @@ function ProcessSettings({ proc, meta, onChange }: { proc: Process; meta: Defini
         />
         <small className="muted">Их значения попадут в итог запуска.</small>
       </label>
+      <h4>Надёжность</h4>
+      <label className="field checkbox">
+        <input type="checkbox" checked={!!meta.settings?.self_healing}
+               onChange={(e) => onChange(proc, { ...meta, settings: { ...meta.settings, self_healing: e.target.checked } })} />
+        <span>Самовосстановление селекторов</span>
+      </label>
+      <p className="muted small">
+        Если элемент на странице или в окне не найден, робот подберёт похожий (по id, имени, тексту и подписи блока, при
+        необходимости — с помощью модели ИИ), продолжит работу и предложит исправление здесь, в дизайнере.
+      </p>
+      {tests}
       <Versions proc={proc} />
       <h4>Подсказки</h4>
       <ul className="muted small hints">

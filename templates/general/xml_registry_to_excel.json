@@ -1,0 +1,155 @@
+{
+  "name": "XML-реестр → Excel",
+  "category": "Бэк-офис",
+  "description": "Преобразует XML-реестр (зарплатный проект, реестр платежей, выгрузка из госсистем) в таблицу Excel: каждая запись — строка, атрибуты и вложенные поля — столбцы.",
+  "minutes_saved": 20,
+  "tags": [
+    "XML",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "файл",
+        "default": "D:\\Реестры\\реестр.xml"
+      },
+      {
+        "name": "путь",
+        "default": ".//Сотрудник"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Реестры\\реестр.xlsx"
+      }
+    ],
+    "outputs": [
+      "строки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "xml",
+        "type": "data.parse_xml",
+        "label": "Разобрать XML",
+        "params": {
+          "source": "{{ файл }}",
+          "xpath": "{{ путь }}",
+          "result": "записи"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "flat",
+        "type": "core.python",
+        "label": "В плоскую таблицу",
+        "params": {
+          "code": "def плоско(d, префикс=''):\n    out = {}\n    for k, v in (d.items() if isinstance(d, dict) else [('значение', d)]):\n        ключ = (префикс + '.' if префикс else '') + str(k).lstrip('@')\n        if isinstance(v, dict):\n            out.update(плоско(v, ключ))\n        elif isinstance(v, list):\n            out[ключ] = '; '.join(json.dumps(x, ensure_ascii=False) if isinstance(x, dict) else str(x) for x in v)\n        else:\n            out[ключ] = v\n    return out\nстроки = [плоско(з) for з in записи]"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Книга",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "xml",
+          "create": true
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "w",
+        "type": "excel.write_table",
+        "label": "Таблица",
+        "params": {
+          "book": "xml",
+          "sheet": "Реестр",
+          "rows": "строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "save",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "xml"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "xml"
+      },
+      {
+        "id": "e1",
+        "source": "xml",
+        "sourceHandle": "out",
+        "target": "flat"
+      },
+      {
+        "id": "e2",
+        "source": "flat",
+        "sourceHandle": "out",
+        "target": "book"
+      },
+      {
+        "id": "e3",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "w"
+      },
+      {
+        "id": "e4",
+        "source": "w",
+        "sourceHandle": "out",
+        "target": "save"
+      },
+      {
+        "id": "e5",
+        "source": "save",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

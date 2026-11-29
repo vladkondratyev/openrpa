@@ -34,6 +34,35 @@ def _ms(p: P) -> float:
     return float(p.get("timeout") or 30) * 1000
 
 
+def _is_timeout(exc: Exception) -> bool:
+    return "Timeout" in type(exc).__name__ or "Timeout" in str(exc)[:200]
+
+
+def _act(ctx: Context, p: P, action: str, fn: Any) -> Any:
+    """Выполняет fn(selector, timeout_ms). Если элемент не найден и в процессе включено
+    самовосстановление — подбирает новый селектор и повторяет действие."""
+    from .. import healing
+
+    timeout = float(p.get("timeout") or 30)
+    if not healing.enabled(ctx):
+        return fn(p["selector"], timeout * 1000)
+    first = healing.heal_after(ctx, timeout)
+    try:
+        return fn(p["selector"], first * 1000)
+    except Exception as exc:
+        if not _is_timeout(exc):
+            raise
+        found = healing.heal_web(ctx, _page(ctx), p["selector"], action)
+        if not found:
+            if timeout > first:  # даём старому селектору оставшееся время
+                return fn(p["selector"], (timeout - first) * 1000)
+            raise
+        new, reason = found
+        result = fn(new, max(5.0, timeout - first) * 1000)
+        ctx.report_selector_fix(ctx.current_node, p["selector"], new, reason)
+        return result
+
+
 @block(
     "web.open", "Открыть браузер", CAT,
     params=[
@@ -93,18 +122,18 @@ def goto(ctx: Context, p: P) -> None:
 @block("web.click", "Клик", CAT,
        params=[SELECTOR, Param("double", "Двойной клик", "boolean", default=False), TIMEOUT])
 def click(ctx: Context, p: P) -> None:
-    loc = _page(ctx).locator(p["selector"]).first
-    if p["double"]:
-        loc.dblclick(timeout=_ms(p))
-    else:
-        loc.click(timeout=_ms(p))
+    def do(sel: str, ms: float) -> None:
+        loc = _page(ctx).locator(sel).first
+        loc.dblclick(timeout=ms) if p["double"] else loc.click(timeout=ms)
+    _act(ctx, p, "click", do)
 
 
 @block("web.fill", "Ввести текст", CAT,
        params=[SELECTOR, Param("value", "Текст"), TIMEOUT],
        description="Очищает поле и вводит текст.")
 def fill(ctx: Context, p: P) -> None:
-    _page(ctx).locator(p["selector"]).first.fill("" if p["value"] is None else str(p["value"]), timeout=_ms(p))
+    value = "" if p["value"] is None else str(p["value"])
+    _act(ctx, p, "fill", lambda sel, ms: _page(ctx).locator(sel).first.fill(value, timeout=ms))
 
 
 @block("web.press", "Нажать клавишу", CAT,
@@ -113,7 +142,7 @@ def fill(ctx: Context, p: P) -> None:
 def press(ctx: Context, p: P) -> None:
     page = _page(ctx)
     if p.get("selector"):
-        page.locator(p["selector"]).first.press(p["key"], timeout=_ms(p))
+        _act(ctx, p, "press", lambda sel, ms: page.locator(sel).first.press(p["key"], timeout=ms))
     else:
         page.keyboard.press(p["key"])
 
@@ -121,37 +150,45 @@ def press(ctx: Context, p: P) -> None:
 @block("web.select", "Выбрать в списке", CAT,
        params=[SELECTOR, Param("value", "Значение или текст", required=True), TIMEOUT])
 def select(ctx: Context, p: P) -> None:
-    loc = _page(ctx).locator(p["selector"]).first
-    try:
-        loc.select_option(value=str(p["value"]), timeout=_ms(p))
-    except Exception:
-        loc.select_option(label=str(p["value"]), timeout=_ms(p))
+    def do(sel: str, ms: float) -> None:
+        loc = _page(ctx).locator(sel).first
+        loc.wait_for(timeout=ms)
+        try:
+            loc.select_option(value=str(p["value"]), timeout=ms)
+        except Exception:
+            loc.select_option(label=str(p["value"]), timeout=ms)
+    _act(ctx, p, "select", do)
 
 
 @block("web.get_text", "Получить текст", CAT,
        params=[SELECTOR, Param("result", "Записать в", "variable", required=True, default="text"), TIMEOUT])
 def get_text(ctx: Context, p: P) -> None:
-    ctx.vars[p["result"]] = _page(ctx).locator(p["selector"]).first.inner_text(timeout=_ms(p))
+    ctx.vars[p["result"]] = _act(ctx, p, "read", lambda sel, ms: _page(ctx).locator(sel).first.inner_text(timeout=ms))
 
 
 @block("web.get_value", "Получить значение поля", CAT,
        params=[SELECTOR, Param("result", "Записать в", "variable", required=True, default="value"), TIMEOUT])
 def get_value(ctx: Context, p: P) -> None:
-    ctx.vars[p["result"]] = _page(ctx).locator(p["selector"]).first.input_value(timeout=_ms(p))
+    ctx.vars[p["result"]] = _act(ctx, p, "read", lambda sel, ms: _page(ctx).locator(sel).first.input_value(timeout=ms))
 
 
 @block("web.get_attribute", "Получить атрибут", CAT,
        params=[SELECTOR, Param("attribute", "Атрибут", required=True, default="href"),
                Param("result", "Записать в", "variable", required=True, default="value"), TIMEOUT])
 def get_attribute(ctx: Context, p: P) -> None:
-    ctx.vars[p["result"]] = _page(ctx).locator(p["selector"]).first.get_attribute(p["attribute"], timeout=_ms(p))
+    ctx.vars[p["result"]] = _act(ctx, p, "read", lambda sel, ms: _page(ctx).locator(sel).first.get_attribute(
+        p["attribute"], timeout=ms))
 
 
 @block("web.wait", "Ждать элемент", CAT,
        params=[SELECTOR, Param("state", "Состояние", "select", default="visible",
                                options=["visible", "hidden", "attached", "detached"]), TIMEOUT])
 def wait(ctx: Context, p: P) -> None:
-    _page(ctx).locator(p["selector"]).first.wait_for(state=p["state"] or "visible", timeout=_ms(p))
+    state = p["state"] or "visible"
+    if state in ("hidden", "detached"):  # ждём исчезновения — восстанавливать нечего
+        _page(ctx).locator(p["selector"]).first.wait_for(state=state, timeout=_ms(p))
+    else:
+        _act(ctx, p, "wait", lambda sel, ms: _page(ctx).locator(sel).first.wait_for(state=state, timeout=ms))
 
 
 @block("web.exists", "Элемент есть?", CAT,
@@ -172,8 +209,8 @@ def exists(ctx: Context, p: P) -> str:
                Param("result", "Записать в", "variable", required=True, default="rows"), TIMEOUT],
        description="HTML-таблица в список словарей; ключи — заголовки th (или первая строка).")
 def extract_table(ctx: Context, p: P) -> None:
-    loc = _page(ctx).locator(p["selector"]).first
-    loc.wait_for(timeout=_ms(p))
+    loc = _page(ctx).locator(_act(ctx, p, "table", lambda sel, ms: (
+        _page(ctx).locator(sel).first.wait_for(timeout=ms), sel)[1])).first
     ctx.vars[p["result"]] = loc.evaluate(
         """t => {
             const rows = Array.from(t.querySelectorAll('tr'));
@@ -222,7 +259,7 @@ def download(ctx: Context, p: P) -> None:
        params=[Param("selector", "Поле input[type=file]", required=True),
                Param("files", "Файл(ы)", required=True, help="Путь или {{ список путей }}"), TIMEOUT])
 def upload(ctx: Context, p: P) -> None:
-    _page(ctx).locator(p["selector"]).first.set_input_files(p["files"], timeout=_ms(p))
+    _act(ctx, p, "upload", lambda sel, ms: _page(ctx).locator(sel).first.set_input_files(p["files"], timeout=ms))
 
 
 @block("web.screenshot", "Скриншот", CAT,

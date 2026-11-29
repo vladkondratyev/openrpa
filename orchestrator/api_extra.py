@@ -410,9 +410,14 @@ class AIIn(BaseModel):
     base_url: str = ""
     folder_id: str = ""
     secret_name: str = ""
+    # Сам ключ можно передать прямо в форме: он сохраняется в «Секреты» (ai_<имя>), в подключении — только имя
+    api_key: str = ""
     verify: bool = True
     is_default: bool = False
     description: str = ""
+
+
+_KEY_LOOKS = re.compile(r"^(AQVN|t1\.|y[0-3]_|sk-ant-|\{)")
 
 
 def ai_out(c: AIConnection) -> Dict[str, Any]:
@@ -432,10 +437,33 @@ def list_ai(db: Session = Depends(get_session)) -> List[Dict[str, Any]]:
     return [ai_out(c) for c in db.execute(select(AIConnection).order_by(AIConnection.name)).scalars()]
 
 
-def _apply_ai(c: AIConnection, body: AIIn, db: Session) -> None:
+def _apply_ai(c: AIConnection, body: AIIn, db: Session, who: Principal) -> None:
     if body.provider not in llm.PROVIDERS:
         raise HTTPException(422, "Неизвестный провайдер")
-    for k, v in body.model_dump().items():
+    key = body.api_key.strip()
+    secret_name = body.secret_name.strip()
+    if not key and _KEY_LOOKS.match(secret_name):
+        # частая ошибка: в поле «имя секрета» вставили сам ключ
+        key, secret_name = secret_name, ""
+    if key:
+        secret_name = secret_name or f"ai_{body.name}"
+        s = db.execute(select(Secret).where(Secret.name == secret_name)).scalar_one_or_none()
+        if s is None:
+            s = Secret(name=secret_name, value_enc=encrypt(key), description=f"Ключ модели ИИ «{body.name}»")
+            db.add(s)
+        else:
+            s.value_enc = encrypt(key)
+        s.updated_by, s.updated_at = who.username, utcnow()
+        audit(db, who, "secret.write", "secret", None, {"name": secret_name, "value_changed": True, "via": "ai"}, commit=False)
+    elif secret_name and not db.execute(select(Secret).where(Secret.name == secret_name)).scalar_one_or_none():
+        raise HTTPException(422, f"Секрета «{secret_name}» нет. Вставьте ключ в поле «Ключ API» — "
+                                 "он сохранится в секреты автоматически")
+    data = body.model_dump(exclude={"api_key"})
+    data["secret_name"] = secret_name
+    data["folder_id"] = body.folder_id.strip()
+    data["model"] = body.model.strip()
+    data["base_url"] = body.base_url.strip()
+    for k, v in data.items():
         setattr(c, k, v)
     if body.is_default:
         for other in db.execute(select(AIConnection).where(AIConnection.is_default.is_(True))).scalars():
@@ -448,7 +476,7 @@ def create_ai(body: AIIn, db: Session = Depends(get_session), who: Principal = D
     if db.execute(select(AIConnection).where(AIConnection.name == body.name)).scalar_one_or_none():
         raise HTTPException(409, "Подключение с таким именем уже есть")
     c = AIConnection()
-    _apply_ai(c, body, db)
+    _apply_ai(c, body, db, who)
     db.add(c)
     db.commit()
     audit(db, who, "ai.create", "ai", c.id, {"name": c.name, "provider": c.provider})
@@ -458,7 +486,7 @@ def create_ai(body: AIIn, db: Session = Depends(get_session), who: Principal = D
 @router.put("/api/ai/{cid}")
 def update_ai(cid: int, body: AIIn, db: Session = Depends(get_session), who: Principal = Depends(ADMIN)) -> Dict[str, Any]:
     c = get_or_404(db, AIConnection, cid)
-    _apply_ai(c, body, db)
+    _apply_ai(c, body, db, who)
     db.commit()
     audit(db, who, "ai.update", "ai", c.id)
     return ai_out(c)
@@ -473,12 +501,18 @@ def delete_ai(cid: int, db: Session = Depends(get_session), who: Principal = Dep
     return Response(status_code=204)
 
 
-def _conn(db: Session, name: Optional[str]) -> Dict[str, Any]:
+def _conn(db: Session, name: Optional[str], provider: str = "") -> Dict[str, Any]:
     conns = services.ai_connections(db)
     if name:
         if name not in conns:
             raise HTTPException(404, f"Подключение «{name}» не найдено")
         return conns[name]
+    if provider:
+        same = [c for c in conns.values() if c.get("provider") == provider]
+        found = next((c for c in same if c.get("is_default")), None) or next(iter(same), None)
+        if found is None:
+            raise HTTPException(422, "Добавьте подключение YandexGPT (ключ и каталог Yandex Cloud) в «Модели ИИ»")
+        return found
     default = next((c for c in conns.values() if c.get("is_default")), None) or next(iter(conns.values()), None)
     if default is None:
         default = llm.env_connection()
@@ -568,7 +602,7 @@ def ocr_test(body: OcrTestIn, db: Session = Depends(get_session)) -> Dict[str, A
         pages, text_layer = ocr.load_pages(raw, max_pages=2)
         kw: Dict[str, Any] = {}
         if body.engine == "yandex":
-            kw["yandex_conn"] = _conn(db, body.connection)
+            kw["yandex_conn"] = _conn(db, body.connection, "yandexgpt")
         if body.engine == "ai":
             kw["ai_conn"] = _conn(db, body.connection)
         tpl = body.template

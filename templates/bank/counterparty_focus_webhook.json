@@ -1,0 +1,282 @@
+{
+  "name": "Проверка контрагента в Контур.Фокусе (вебхук из CRM)",
+  "category": "Банк",
+  "description": "Запускается вебхуком из CRM при заведении контрагента: проверяет ИНН, запрашивает карточку в Контур.Фокусе и, если компания ликвидируется или не найдена, ставит задачу комплаенс-офицеру. Итог возвращается в CRM.",
+  "minutes_saved": 15,
+  "tags": [
+    "KYC",
+    "Контур.Фокус",
+    "вебхук",
+    "задачи"
+  ],
+  "requires": [
+    "Ключ API Контур.Фокуса"
+  ],
+  "definition": {
+    "variables": [
+      {
+        "name": "запрос",
+        "default": {
+          "inn": "7707083893"
+        }
+      },
+      {
+        "name": "crm",
+        "default": "https://crm.bank.local"
+      }
+    ],
+    "outputs": [
+      "итог"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "inn",
+        "type": "bank.validate",
+        "label": "ИНН корректен?",
+        "params": {
+          "kind": "inn",
+          "value": "{{ запрос['inn'] }}"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "focus",
+        "type": "kontur.focus",
+        "label": "Карточка в Фокусе",
+        "params": {
+          "inn": "{{ запрос['inn'] }}",
+          "result": "фокус"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "if",
+        "type": "core.if",
+        "label": "Действующая?",
+        "params": {
+          "condition": "фокус['active']"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "ok",
+        "type": "core.set_variable",
+        "label": "Одобрено",
+        "params": {
+          "name": "итог",
+          "value": "одобрен"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "task",
+        "type": "human.task",
+        "label": "Комплаенс",
+        "params": {
+          "title": "Контрагент {{ фокус['name'] }} — статус {{ фокус['status'] }}",
+          "description": "ИНН {{ запрос['inn'] }}. Решите, можно ли работать с контрагентом.",
+          "fields": "основание: Основание решения [textarea] *",
+          "decisions": "Разрешить\nЗапретить",
+          "role": "operator",
+          "result": "решение"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "allow",
+        "type": "core.set_variable",
+        "label": "Разрешено вручную",
+        "params": {
+          "name": "итог",
+          "value": "одобрен комплаенсом"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "deny",
+        "type": "core.set_variable",
+        "label": "Запрещено",
+        "params": {
+          "name": "итог",
+          "value": "отказ"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "nf",
+        "type": "core.set_variable",
+        "label": "Не найден",
+        "params": {
+          "name": "итог",
+          "value": "не найден в ЕГРЮЛ"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "bad",
+        "type": "core.set_variable",
+        "label": "Неверный ИНН",
+        "params": {
+          "name": "итог",
+          "value": "неверный ИНН"
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "crm",
+        "type": "http.request",
+        "label": "Ответ в CRM",
+        "params": {
+          "method": "POST",
+          "url": "{{ crm }}/api/counterparties/check",
+          "headers": "{\"Authorization\": \"Bearer {{ secret('crm_token') }}\"}",
+          "body_type": "json",
+          "body": "{{ {'inn': запрос['inn'], 'result': итог} }}",
+          "result": "ответ"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "inn"
+      },
+      {
+        "id": "e1",
+        "source": "inn",
+        "sourceHandle": "valid",
+        "target": "focus"
+      },
+      {
+        "id": "e2",
+        "source": "inn",
+        "sourceHandle": "invalid",
+        "target": "bad"
+      },
+      {
+        "id": "e3",
+        "source": "focus",
+        "sourceHandle": "found",
+        "target": "if"
+      },
+      {
+        "id": "e4",
+        "source": "focus",
+        "sourceHandle": "not_found",
+        "target": "nf"
+      },
+      {
+        "id": "e5",
+        "source": "if",
+        "sourceHandle": "true",
+        "target": "ok"
+      },
+      {
+        "id": "e6",
+        "source": "if",
+        "sourceHandle": "false",
+        "target": "task"
+      },
+      {
+        "id": "e7",
+        "source": "task",
+        "sourceHandle": "done",
+        "target": "allow"
+      },
+      {
+        "id": "e8",
+        "source": "task",
+        "sourceHandle": "rejected",
+        "target": "deny"
+      },
+      {
+        "id": "e9",
+        "source": "ok",
+        "sourceHandle": "out",
+        "target": "crm"
+      },
+      {
+        "id": "e10",
+        "source": "allow",
+        "sourceHandle": "out",
+        "target": "crm"
+      },
+      {
+        "id": "e11",
+        "source": "deny",
+        "sourceHandle": "out",
+        "target": "crm"
+      },
+      {
+        "id": "e12",
+        "source": "nf",
+        "sourceHandle": "out",
+        "target": "crm"
+      },
+      {
+        "id": "e13",
+        "source": "bad",
+        "sourceHandle": "out",
+        "target": "crm"
+      },
+      {
+        "id": "e14",
+        "source": "crm",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

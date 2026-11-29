@@ -8,6 +8,7 @@ export default function JobDetail({ jobId }: { jobId: number }) {
   const [job, setJob] = useState<Job | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactInfo[]>([]);
+  const [fixes, setFixes] = useState<{ id: number; node_id: string; old: string; new: string; reason: string; status: string }[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [showDebug, setShowDebug] = useState(false);
   const lastId = useRef(0);
@@ -29,6 +30,7 @@ export default function JobDetail({ jobId }: { jobId: number }) {
           setLogs((l) => [...l, ...newLogs]);
         }
         setArtifacts(await api<ArtifactInfo[]>(`/api/jobs/${jobId}/artifacts`));
+        setFixes(await api(`/api/selector-fixes?job_id=${jobId}&status=all`));
         if (ACTIVE.includes(j.status)) timer = window.setTimeout(tick, 1500);
       } catch (e) {
         if (alive) setError((e as Error).message);
@@ -97,6 +99,25 @@ export default function JobDetail({ jobId }: { jobId: number }) {
           <pre className="json">{JSON.stringify(job.outputs, null, 2)}</pre>
         </section>
       </div>
+
+      {fixes.length > 0 && (
+        <section>
+          <h3>Самовосстановление селекторов</h3>
+          <p className="muted small">Робот не нашёл элементы по старым селекторам и подобрал новые. Применить исправления можно в дизайнере процесса.</p>
+          <table className="table compact">
+            <tbody>
+              {fixes.map((f) => (
+                <tr key={f.id}>
+                  <td>{job?.process_id ? <a href={`#/designer/${job.process_id}?node=${f.node_id}`}>{f.node_id}</a> : f.node_id}</td>
+                  <td className="code small"><s>{f.old}</s> → {f.new}</td>
+                  <td className="small">{f.reason}</td>
+                  <td className="small">{({ new: "ожидает", applied: "применено", dismissed: "отклонено" } as Record<string, string>)[f.status]}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
 
       {artifacts.length > 0 && (
         <section>

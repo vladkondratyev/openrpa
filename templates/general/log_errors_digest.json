@@ -1,0 +1,261 @@
+{
+  "name": "Сводка ошибок из логов приложений",
+  "category": "ИТ",
+  "description": "Просматривает лог-файлы за ночь, находит строки ERROR/FATAL, группирует по типу ошибки и присылает дежурному топ проблем. Полный список — в CSV.",
+  "minutes_saved": 20,
+  "tags": [
+    "логи",
+    "мониторинг",
+    "Telegram"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "папка",
+        "default": "/var/log/app"
+      },
+      {
+        "name": "отчёт",
+        "default": "ошибки.csv"
+      },
+      {
+        "name": "чат",
+        "default": "-1001234567890"
+      }
+    ],
+    "outputs": [
+      "по_типам"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Лог-файлы",
+        "params": {
+          "folder": "{{ папка }}",
+          "pattern": "*.log",
+          "result": "логи"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Ошибки",
+        "params": {
+          "name": "ошибки",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому логу",
+        "params": {
+          "collection": "логи",
+          "item": "лог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "read",
+        "type": "files.read_text",
+        "label": "Прочитать",
+        "params": {
+          "path": "{{ лог }}",
+          "result": "текст"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "rx",
+        "type": "text.regex",
+        "label": "Строки с ошибками",
+        "params": {
+          "text": "{{ текст }}",
+          "mode": "all",
+          "ignore_case": false,
+          "pattern": "(?m)^[^\\n]*?\\b(?:ERROR|FATAL)\\b\\s*(?:\\[[^\\]\\n]*\\]\\s*)?([\\w.]+)",
+          "result": "найдено"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "add",
+        "type": "core.python",
+        "label": "Собрать",
+        "params": {
+          "code": "ошибки.extend({'Лог': os.path.basename(лог), 'Тип': тип, 'Раз': 1} for тип in найдено)"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "grp",
+        "type": "table.group_sum",
+        "label": "По типам",
+        "params": {
+          "rows": "ошибки",
+          "by": "Тип",
+          "sum": "Раз",
+          "result": "по_типам"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "CSV",
+        "params": {
+          "path": "{{ отчёт }}",
+          "rows": "по_типам"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "if",
+        "type": "core.if",
+        "label": "Есть ошибки?",
+        "params": {
+          "condition": "ошибки"
+        },
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      },
+      {
+        "id": "tg",
+        "type": "notify.telegram",
+        "label": "Дежурному",
+        "params": {
+          "token": "telegram_bot",
+          "chat_id": "{{ чат }}",
+          "text": "Ошибок за ночь: {{ len(ошибки) }}\n{{ chr(10).join('%s — %d' % (г['Тип'], г['количество']) for г in по_типам[:10]) }}"
+        },
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2350,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e1",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e2",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "read"
+      },
+      {
+        "id": "e4",
+        "source": "read",
+        "sourceHandle": "out",
+        "target": "rx"
+      },
+      {
+        "id": "e5",
+        "source": "rx",
+        "sourceHandle": "out",
+        "target": "add"
+      },
+      {
+        "id": "e6",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "grp"
+      },
+      {
+        "id": "e7",
+        "source": "grp",
+        "sourceHandle": "out",
+        "target": "csv"
+      },
+      {
+        "id": "e8",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "if"
+      },
+      {
+        "id": "e9",
+        "source": "if",
+        "sourceHandle": "true",
+        "target": "tg"
+      },
+      {
+        "id": "e10",
+        "source": "if",
+        "sourceHandle": "false",
+        "target": "end"
+      },
+      {
+        "id": "e11",
+        "source": "tg",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

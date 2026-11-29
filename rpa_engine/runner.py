@@ -23,6 +23,7 @@ import traceback
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
+from . import sandbox
 from .context import Cancelled, Context
 from .registry import get_block
 
@@ -48,6 +49,7 @@ def validate(definition: Dict[str, Any]) -> List[str]:
     errors: List[str] = []
     nodes = definition.get("nodes") or []
     ids = set()
+    ids_types = {n.get("id"): n.get("type", "") for n in nodes}
     starts = 0
     for n in nodes:
         nid = n.get("id")
@@ -76,6 +78,15 @@ def validate(definition: Dict[str, Any]) -> List[str]:
             errors.append(f"Ребро ссылается на несуществующий блок: {e}")
             continue
         key = (e["source"], e.get("sourceHandle") or "out")
+        try:
+            src_def = get_block(ids_types[e["source"]])
+        except KeyError:
+            src_def = None
+        if src_def is not None:
+            allowed = {o.name for o in src_def.outputs} | ({"error"} if src_def.error_output else set())
+            if key[1] not in allowed:
+                errors.append(f"{e['source']} ({src_def.title}): нет выхода «{key[1]}», есть: "
+                              f"{', '.join(sorted(allowed)) or '—'}")
         if key in seen_handles:
             errors.append(f"Из выхода «{key[1]}» блока {key[0]} идёт больше одного ребра")
         seen_handles.add(key)
@@ -93,9 +104,12 @@ def run_process(
 ) -> RunResult:
     errors = validate(definition)
     if errors:
+        if ctx is not None and ctx.debugger is not None:
+            ctx.debugger.finish()
         return RunResult(status="failed", error="Процесс содержит ошибки:\n" + "\n".join(errors))
 
     ctx = ctx or Context()
+    ctx.settings = dict(definition.get("settings") or {}, **(ctx.settings or {}))
     for var in definition.get("variables") or []:
         name = var.get("name")
         if name and name not in ctx.vars:
@@ -120,13 +134,23 @@ def run_process(
             node = nodes[current]
             bdef = get_block(node["type"])
             ctx.current_node = current
+            ctx.current_label = node.get("label") or ""
+            dbg = ctx.debugger
+            if dbg is not None:
+                dbg.before(ctx, current)
             try:
                 params = _resolve_params(ctx, bdef, node.get("params") or {})
-                handle = bdef.func(ctx, params) or "out"
+                mock = sandbox.mock_for(ctx, node)
+                if mock is not None:
+                    handle = sandbox.apply_mock(ctx, bdef, params, mock)
+                else:
+                    handle = bdef.func(ctx, params) or "out"
             except Cancelled:
                 raise
             except Exception as exc:
                 message = ctx.mask(f"{bdef.title}: {exc}")
+                if dbg is not None:
+                    dbg.after(ctx, current, None, message)
                 ctx.vars["last_error"] = message
                 target = edges.get((current, "error")) if bdef.error_output else None
                 ctx.log(message, "error")
@@ -143,6 +167,8 @@ def run_process(
                 current = target
                 continue
 
+            if dbg is not None:
+                dbg.after(ctx, current, handle)
             if bdef.type == "core.end":
                 break
             if handle == "body":
@@ -163,6 +189,8 @@ def run_process(
         return RunResult(status="failed", error=str(exc), failed_node=ctx.current_node, steps=steps)
     finally:
         ctx.cleanup()
+        if ctx.debugger is not None:
+            ctx.debugger.finish()
 
     ctx.log("Процесс завершён успешно")
     return RunResult(status="success", outputs=_outputs(ctx, definition), steps=steps)

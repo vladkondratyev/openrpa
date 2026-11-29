@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { api, can, Me } from "../api";
 import { usePolling } from "../components";
 
-type Conn = { id?: number; name: string; provider: string; provider_title?: string; model: string; base_url: string; folder_id: string; secret_name: string; verify: boolean; is_default: boolean; description: string };
+type Conn = { id?: number; name: string; provider: string; provider_title?: string; model: string; base_url: string; folder_id: string; secret_name: string; api_key?: string; verify: boolean; is_default: boolean; description: string };
 type Provider = { id: string; title: string; default_model: string };
 
 const HINTS: Record<string, { model: string; base: string; folder: string; key: string }> = {
   anthropic: { model: "claude-opus-5-5", base: "пусто — api.anthropic.com", folder: "—", key: "API-ключ Anthropic (sk-ant-…)" },
-  yandexgpt: { model: "yandexgpt/latest, yandexgpt-lite/latest", base: "пусто — llm.api.cloud.yandex.net", folder: "ID каталога Yandex Cloud (b1g…)", key: "API-ключ сервисного аккаунта (AQVN…) или IAM-токен" },
+  yandexgpt: { model: "yandexgpt/latest, yandexgpt-lite/latest", base: "пусто — llm.api.cloud.yandex.net", folder: "ID каталога Yandex Cloud (b1g…)", key: "Секретная часть API-ключа сервисного аккаунта (AQVN…, не ID aje…), IAM-токен t1.…, OAuth-токен y0_… или JSON авторизованного ключа. Роль аккаунта в каталоге: ai.languageModels.user" },
   gigachat: { model: "GigaChat-2-Max, GigaChat-2-Pro", base: "пусто — gigachat.devices.sberbank.ru/api/v1", folder: "scope: GIGACHAT_API_PERS / GIGACHAT_API_CORP", key: "Authorization key (Base64) из личного кабинета" },
   openai: { model: "qwen2.5:14b, llama3.1, deepseek-r1…", base: "http://ollama:11434/v1, http://vllm:8000/v1", folder: "—", key: "токен сервера, если нужен" },
 };
@@ -98,10 +98,16 @@ export default function Models({ me }: { me: Me | null }) {
             {hint.folder !== "—" && <label className="field"><span>{edit.provider === "gigachat" ? "Scope" : "Каталог (folder_id)"}</span><input value={edit.folder_id} placeholder={hint.folder} onChange={(e) => setEdit({ ...edit, folder_id: e.target.value })} /></label>}
             <label className="field"><span>Адрес API</span><input value={edit.base_url} placeholder={hint.base} onChange={(e) => setEdit({ ...edit, base_url: e.target.value })} /></label>
             <label className="field">
-              <span>Секрет с ключом</span>
-              <input list="ai-secrets" value={edit.secret_name} placeholder="имя секрета" onChange={(e) => setEdit({ ...edit, secret_name: e.target.value })} />
+              <span>Ключ API</span>
+              {edit.provider === "yandexgpt"
+                ? <textarea rows={2} value={edit.api_key || ""} autoComplete="off" placeholder={edit.secret_name ? "сохранён — вставьте новый, чтобы заменить" : "AQVN… / t1.… / y0_… / {…json…}"} onChange={(e) => setEdit({ ...edit, api_key: e.target.value })} />
+                : <input type="password" value={edit.api_key || ""} autoComplete="new-password" placeholder={edit.secret_name ? "сохранён — вставьте новый, чтобы заменить" : "вставьте ключ"} onChange={(e) => setEdit({ ...edit, api_key: e.target.value })} />}
+              <small className="muted">{hint.key}. Ключ сохраняется зашифрованным в «Секреты».</small>
+            </label>
+            <label className="field">
+              <span>или имя секрета</span>
+              <input list="ai-secrets" value={edit.secret_name} placeholder={edit.name ? `ai_${edit.name}` : "имя секрета"} onChange={(e) => setEdit({ ...edit, secret_name: e.target.value })} />
               <datalist id="ai-secrets">{secrets.map((s) => <option key={s} value={s} />)}</datalist>
-              <small className="muted">{hint.key}. Создайте секрет в разделе «Секреты».</small>
             </label>
             <label className="field checkbox"><input type="checkbox" checked={edit.verify} onChange={(e) => setEdit({ ...edit, verify: e.target.checked })} /><span>Проверять TLS-сертификат</span></label>
             <label className="field checkbox"><input type="checkbox" checked={edit.is_default} onChange={(e) => setEdit({ ...edit, is_default: e.target.checked })} /><span>По умолчанию</span></label>

@@ -276,9 +276,32 @@ def wait_for(ctx: Context, sel_text: str, timeout: float, action: str = "find", 
         except RuntimeError as exc:  # окно ещё не открылось
             last_error = exc
         if time.monotonic() >= deadline:
+            healed = _heal(ctx, sel_text, action, text) if timeout > 0 else None
+            if healed is not None:
+                return healed
             raise RuntimeError(f"Элемент «{sel_text}» не найден за {timeout:g} с"
                                + (f": {last_error}" if last_error else ""))
         time.sleep(0.5)
+
+
+def _heal(ctx: Context, sel_text: str, action: str, text: str) -> Optional[Dict[str, Any]]:
+    """Самовосстановление селектора окна (см. rpa_engine.healing)."""
+    from .. import healing
+
+    if not healing.enabled(ctx):
+        return None
+    try:
+        found = healing.heal_desktop(ctx, sel_text, action, inspect_tree)
+    except Exception as exc:
+        ctx.log(f"Самовосстановление не удалось: {exc}", "warning")
+        return None
+    if not found:
+        return None
+    new, reason = found
+    el = find(new, action, text)
+    if el is not None:
+        ctx.report_selector_fix(ctx.current_node, sel_text, new, reason)
+    return el
 
 
 def send_keys(text: str = "", hotkey: str = "") -> None:

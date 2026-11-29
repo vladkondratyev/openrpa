@@ -49,6 +49,18 @@
         }
       },
       {
+        "id": "arch",
+        "type": "files.create_folder",
+        "label": "Папка архива",
+        "params": {
+          "path": "{{ os.path.join(папка, 'обработано') }}"
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
         "id": "loop",
         "type": "core.for_each",
         "label": "По каждой анкете",
@@ -123,7 +135,7 @@
         "label": "В архив",
         "params": {
           "source": "{{ анкета }}",
-          "target": "{{ папка }}\\обработано"
+          "target": "{{ os.path.join(папка, 'обработано') }}"
         },
         "position": {
           "x": 2020,
@@ -180,52 +192,58 @@
         "id": "e1",
         "source": "ls",
         "sourceHandle": "out",
-        "target": "loop"
+        "target": "arch"
       },
       {
         "id": "e2",
+        "source": "arch",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
         "source": "loop",
         "sourceHandle": "body",
         "target": "txt"
       },
       {
-        "id": "e3",
+        "id": "e4",
         "source": "txt",
         "sourceHandle": "out",
         "target": "ai"
       },
       {
-        "id": "e4",
+        "id": "e5",
         "source": "ai",
         "sourceHandle": "out",
         "target": "inn"
       },
       {
-        "id": "e5",
+        "id": "e6",
         "source": "inn",
         "sourceHandle": "valid",
         "target": "db"
       },
       {
-        "id": "e6",
+        "id": "e7",
         "source": "inn",
         "sourceHandle": "invalid",
         "target": "bad"
       },
       {
-        "id": "e7",
+        "id": "e8",
         "source": "db",
         "sourceHandle": "out",
         "target": "mv"
       },
       {
-        "id": "e8",
+        "id": "e9",
         "source": "loop",
         "sourceHandle": "done",
         "target": "note"
       },
       {
-        "id": "e9",
+        "id": "e10",
         "source": "note",
         "sourceHandle": "out",
         "target": "end"

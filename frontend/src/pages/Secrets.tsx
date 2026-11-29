@@ -72,7 +72,9 @@ export default function Secrets() {
             <label className="field">
               <span>Значение {edit.isNew ? "" : "(пусто — не менять)"}</span>
               <input type="password" autoComplete="new-password" value={value} onChange={(e) => setValue(e.target.value)} />
-              <small className="muted">Значение нельзя посмотреть после сохранения — только заменить.</small>
+              <small className="muted">Значение нельзя посмотреть после сохранения — только заменить. Можно хранить пароль в
+                HashiCorp Vault: укажите ссылку <code>vault:secret/data/bank/abs#password</code> — оркестратор прочитает его
+                в момент выдачи задачи (RPA_VAULT_ADDR, RPA_VAULT_TOKEN или AppRole).</small>
             </label>
             <label className="field">
               <span>Описание</span>

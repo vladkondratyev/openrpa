@@ -1,0 +1,333 @@
+{
+  "name": "Проверка реквизитов получателей (ИНН, счёт, БИК)",
+  "category": "Банк",
+  "description": "Проверяет реестр получателей из Excel до отправки платежей: контрольные суммы ИНН и ключ счёта по БИК. Ставит статус в каждой строке, ошибки выгружает в отдельный CSV для операциониста.",
+  "minutes_saved": 40,
+  "tags": [
+    "реквизиты",
+    "платежи",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр",
+        "default": "D:\\Платежи\\получатели.xlsx"
+      },
+      {
+        "name": "файл_ошибок",
+        "default": "D:\\Платежи\\ошибки_реквизитов.csv"
+      }
+    ],
+    "outputs": [
+      "ошибки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Реестр получателей",
+        "params": {
+          "path": "{{ реестр }}",
+          "book": "реестр"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "rows",
+        "type": "excel.read_table",
+        "label": "Строки",
+        "params": {
+          "book": "реестр",
+          "sheet": "Получатели",
+          "result": "получатели"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Список ошибок",
+        "params": {
+          "name": "ошибки",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому получателю",
+        "params": {
+          "collection": "получатели",
+          "item": "п",
+          "index": "i"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "inn",
+        "type": "bank.validate",
+        "label": "ИНН верный?",
+        "params": {
+          "kind": "inn",
+          "value": "{{ п['ИНН'] }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "acc",
+        "type": "bank.validate",
+        "label": "Счёт по БИК верный?",
+        "params": {
+          "kind": "account",
+          "value": "{{ п['Счёт'] }}",
+          "bik": "{{ п['БИК'] }}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "ok",
+        "type": "excel.write_cell",
+        "label": "Статус «ОК»",
+        "params": {
+          "book": "реестр",
+          "sheet": "Получатели",
+          "cell": "F{{ i + 2 }}",
+          "value": "ОК"
+        },
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      },
+      {
+        "id": "bad_inn",
+        "type": "core.python",
+        "label": "Ошибка ИНН",
+        "params": {
+          "code": "ошибки.append(dict(п, Ошибка='неверный ИНН'))\nстатус = 'ошибка: ИНН'"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "bad_acc",
+        "type": "core.python",
+        "label": "Ошибка счёта",
+        "params": {
+          "code": "ошибки.append(dict(п, Ошибка='ключ счёта не сходится с БИК'))\nстатус = 'ошибка: счёт/БИК'"
+        },
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      },
+      {
+        "id": "mark",
+        "type": "excel.write_cell",
+        "label": "Статус ошибки",
+        "params": {
+          "book": "реестр",
+          "sheet": "Получатели",
+          "cell": "F{{ i + 2 }}",
+          "value": "{{ статус }}"
+        },
+        "position": {
+          "x": 2020,
+          "y": 380
+        }
+      },
+      {
+        "id": "head",
+        "type": "excel.write_cell",
+        "label": "Заголовок «Статус»",
+        "params": {
+          "book": "реестр",
+          "sheet": "Получатели",
+          "cell": "F1",
+          "value": "Статус"
+        },
+        "position": {
+          "x": 370,
+          "y": 550
+        }
+      },
+      {
+        "id": "save",
+        "type": "excel.save",
+        "label": "Сохранить реестр",
+        "params": {
+          "book": "реестр"
+        },
+        "position": {
+          "x": 700,
+          "y": 550
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Ошибки в CSV",
+        "params": {
+          "path": "{{ файл_ошибок }}",
+          "rows": "ошибки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 550
+        }
+      },
+      {
+        "id": "log",
+        "type": "core.log",
+        "label": "Итог",
+        "params": {
+          "message": "Проверено {{ len(получатели) }}, ошибок {{ len(ошибки) }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 550
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 550
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "book"
+      },
+      {
+        "id": "e1",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "rows"
+      },
+      {
+        "id": "e2",
+        "source": "rows",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e3",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "inn"
+      },
+      {
+        "id": "e5",
+        "source": "inn",
+        "sourceHandle": "valid",
+        "target": "acc"
+      },
+      {
+        "id": "e6",
+        "source": "acc",
+        "sourceHandle": "valid",
+        "target": "ok"
+      },
+      {
+        "id": "e7",
+        "source": "inn",
+        "sourceHandle": "invalid",
+        "target": "bad_inn"
+      },
+      {
+        "id": "e8",
+        "source": "acc",
+        "sourceHandle": "invalid",
+        "target": "bad_acc"
+      },
+      {
+        "id": "e9",
+        "source": "bad_inn",
+        "sourceHandle": "out",
+        "target": "mark"
+      },
+      {
+        "id": "e10",
+        "source": "bad_acc",
+        "sourceHandle": "out",
+        "target": "mark"
+      },
+      {
+        "id": "e11",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "head"
+      },
+      {
+        "id": "e12",
+        "source": "head",
+        "sourceHandle": "out",
+        "target": "save"
+      },
+      {
+        "id": "e13",
+        "source": "save",
+        "sourceHandle": "out",
+        "target": "csv"
+      },
+      {
+        "id": "e14",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "log"
+      },
+      {
+        "id": "e15",
+        "source": "log",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

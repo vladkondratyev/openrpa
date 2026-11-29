@@ -1,0 +1,197 @@
+{
+  "name": "Голосовые обращения: SpeechKit → тема → Трекер",
+  "category": "Банк",
+  "description": "Распознаёт голосовые сообщения клиентов (OGG из мессенджеров и IVR) через Yandex SpeechKit, ИИ определяет тему, робот заводит задачу в Яндекс Трекере и переносит файл в архив.",
+  "minutes_saved": 6,
+  "tags": [
+    "SpeechKit",
+    "Яндекс Трекер",
+    "ИИ",
+    "контакт-центр"
+  ],
+  "requires": [
+    "Подключение YandexGPT в «Модели ИИ»"
+  ],
+  "definition": {
+    "variables": [
+      {
+        "name": "папка",
+        "default": "D:\\IVR\\голосовые"
+      },
+      {
+        "name": "организация",
+        "default": "bpf..."
+      }
+    ],
+    "outputs": [],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Голосовые",
+        "params": {
+          "folder": "{{ папка }}",
+          "pattern": "*.ogg",
+          "result": "записи"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "arch",
+        "type": "files.create_folder",
+        "label": "Папка архива",
+        "params": {
+          "path": "{{ os.path.join(папка, 'архив') }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждой записи",
+        "params": {
+          "collection": "записи",
+          "item": "запись"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "stt",
+        "type": "yandex.speech_to_text",
+        "label": "Распознать речь",
+        "params": {
+          "file": "{{ запись }}",
+          "lang": "ru-RU",
+          "format": "oggopus",
+          "result": "текст"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "cls",
+        "type": "ai.classify",
+        "label": "Тема",
+        "params": {
+          "text": "{{ текст }}",
+          "categories": "блокировка карты\nоспаривание операции\nкредиты\nдругое",
+          "result": "тема"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "task",
+        "type": "yandex.tracker_issue",
+        "label": "Задача",
+        "params": {
+          "token": "yandex_oauth",
+          "org_id": "{{ организация }}",
+          "queue": "{{ {'блокировка карты': 'CARDS', 'оспаривание операции': 'DISPUTE', 'кредиты': 'LOANS'}.get(тема, 'SUPPORT') }}",
+          "summary": "Голосовое обращение: {{ тема }}",
+          "description": "Файл: {{ os.path.basename(запись) }}\n\n{{ текст }}",
+          "result": "задача"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "mv",
+        "type": "files.move",
+        "label": "В архив",
+        "params": {
+          "source": "{{ запись }}",
+          "target": "{{ os.path.join(папка, 'архив') }}"
+        },
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e1",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "arch"
+      },
+      {
+        "id": "e2",
+        "source": "arch",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "stt"
+      },
+      {
+        "id": "e4",
+        "source": "stt",
+        "sourceHandle": "out",
+        "target": "cls"
+      },
+      {
+        "id": "e5",
+        "source": "cls",
+        "sourceHandle": "out",
+        "target": "task"
+      },
+      {
+        "id": "e6",
+        "source": "task",
+        "sourceHandle": "out",
+        "target": "mv"
+      },
+      {
+        "id": "e7",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}

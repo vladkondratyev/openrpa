@@ -4,6 +4,8 @@
     python -m rpa_robot agent --server http://orch:8000 --name robot-01 --tags web,excel
   Запустить процесс локально из файла (отладка):
     python -m rpa_robot run process.json --var folder=/tmp/in --var limit=10
+  Прогнать тесты процесса с заглушками (для CI, код возврата 1 при падении):
+    python -m rpa_robot test process.json
   Записать действия в браузере и получить процесс:
     python -m rpa_robot record https://portal.example.com --out process.json
   Посмотреть элементы окна приложения и готовые селекторы:
@@ -43,6 +45,10 @@ def main() -> int:
     r.add_argument("file")
     r.add_argument("--var", action="append", default=[], help="имя=значение (значение — JSON или текст)")
 
+    t = sub.add_parser("test", help="прогнать тесты процесса (definition.tests) с заглушками")
+    t.add_argument("file")
+    t.add_argument("--json", action="store_true", help="вывести полный отчёт в JSON")
+
     rec = sub.add_parser("record", help="записать действия в браузере и превратить их в процесс")
     rec.add_argument("url")
     rec.add_argument("--out", help="сохранить процесс в JSON-файл")
@@ -61,6 +67,21 @@ def main() -> int:
         from .recorder import main as record_main
 
         return record_main(args)
+    if args.cmd == "test":
+        from rpa_engine.testing import run_tests
+
+        with open(args.file, encoding="utf-8") as f:
+            data = json.load(f)
+        report = run_tests(data.get("definition", data))
+        if args.json:
+            print(json.dumps(report, ensure_ascii=False, indent=2, default=str))
+        else:
+            for r in report["results"]:
+                print(("✓ " if r["passed"] else "✗ ") + r["name"])
+                for fail in r["failures"]:
+                    print("    " + fail)
+            print(f"Покрытие блоков: {report['coverage']:.0%}")
+        return 0 if report["passed"] else 1
     if args.cmd == "inspect":
         from rpa_engine.blocks.desktop import inspect_tree
 

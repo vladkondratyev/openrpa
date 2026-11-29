@@ -213,5 +213,15 @@ def encrypt(value: str) -> str:
     return fernet().encrypt(value.encode()).decode()
 
 
+class SecretDecryptError(RuntimeError):
+    pass
+
+
 def decrypt(token: str) -> str:
-    return fernet().decrypt(token.encode()).decode()
+    from cryptography.fernet import InvalidToken
+
+    try:
+        return fernet().decrypt(token.encode()).decode()
+    except InvalidToken:
+        raise SecretDecryptError("секрет не расшифровывается: значение сохранено с другим ключом шифрования "
+                                 "(сменился RPA_SECRET_KEY?) — задайте секрет заново") from None

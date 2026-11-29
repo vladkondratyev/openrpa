@@ -1,0 +1,291 @@
+{
+  "name": "Сводный отчёт из CSV филиалов",
+  "category": "Бэк-офис",
+  "description": "Собирает однотипные CSV-выгрузки филиалов из папки в одну таблицу, считает итоги по филиалам и продуктам и сохраняет книгу Excel с тремя листами.",
+  "minutes_saved": 60,
+  "tags": [
+    "CSV",
+    "Excel",
+    "отчётность"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "папка",
+        "default": "D:\\Отчёты\\филиалы"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Отчёты\\свод.xlsx"
+      }
+    ],
+    "outputs": [
+      "по_филиалам"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Файлы филиалов",
+        "params": {
+          "folder": "{{ папка }}",
+          "pattern": "*.csv",
+          "result": "файлы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Все строки",
+        "params": {
+          "name": "все",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому файлу",
+        "params": {
+          "collection": "файлы",
+          "item": "файл"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "read",
+        "type": "files.read_csv",
+        "label": "Прочитать",
+        "params": {
+          "path": "{{ файл }}",
+          "result": "строки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "add",
+        "type": "core.python",
+        "label": "Добавить с именем филиала",
+        "params": {
+          "code": "филиал = os.path.splitext(os.path.basename(файл))[0]\nвсе.extend(dict(с, Филиал=филиал, Сумма=float(str(с['Сумма']).replace(' ', '').replace(',', '.')))\n           for с in строки)"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "g1",
+        "type": "table.group_sum",
+        "label": "Итоги по филиалам",
+        "params": {
+          "rows": "все",
+          "by": "Филиал",
+          "sum": "Сумма",
+          "result": "по_филиалам"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "g2",
+        "type": "table.group_sum",
+        "label": "Итоги по продуктам",
+        "params": {
+          "rows": "все",
+          "by": "Продукт",
+          "sum": "Сумма",
+          "result": "по_продуктам"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Книга",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "свод",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 380
+        }
+      },
+      {
+        "id": "w1",
+        "type": "excel.write_table",
+        "label": "Все строки",
+        "params": {
+          "book": "свод",
+          "sheet": "Данные",
+          "rows": "все"
+        },
+        "position": {
+          "x": 700,
+          "y": 380
+        }
+      },
+      {
+        "id": "w2",
+        "type": "excel.write_table",
+        "label": "По филиалам",
+        "params": {
+          "book": "свод",
+          "sheet": "Филиалы",
+          "rows": "по_филиалам"
+        },
+        "position": {
+          "x": 1030,
+          "y": 380
+        }
+      },
+      {
+        "id": "w3",
+        "type": "excel.write_table",
+        "label": "По продуктам",
+        "params": {
+          "book": "свод",
+          "sheet": "Продукты",
+          "rows": "по_продуктам"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "save",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "свод"
+        },
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 380
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e1",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e2",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "read"
+      },
+      {
+        "id": "e4",
+        "source": "read",
+        "sourceHandle": "out",
+        "target": "add"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "g1"
+      },
+      {
+        "id": "e6",
+        "source": "g1",
+        "sourceHandle": "out",
+        "target": "g2"
+      },
+      {
+        "id": "e7",
+        "source": "g2",
+        "sourceHandle": "out",
+        "target": "book"
+      },
+      {
+        "id": "e8",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "w1"
+      },
+      {
+        "id": "e9",
+        "source": "w1",
+        "sourceHandle": "out",
+        "target": "w2"
+      },
+      {
+        "id": "e10",
+        "source": "w2",
+        "sourceHandle": "out",
+        "target": "w3"
+      },
+      {
+        "id": "e11",
+        "source": "w3",
+        "sourceHandle": "out",
+        "target": "save"
+      },
+      {
+        "id": "e12",
+        "source": "save",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

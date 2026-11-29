@@ -14,14 +14,37 @@ P = Dict[str, Any]
 CAT = "Яндекс"
 DISK = "https://cloud-api.yandex.net/v1/disk"
 
-CLOUD = [Param("api_key", "API-ключ Yandex Cloud (секрет)", "secret", required=True, default="yandex_api_key",
-               help="Ключ сервисного аккаунта или IAM-токен (t1.…)"),
-         Param("folder_id", "Каталог (folder_id)", required=True)]
+CLOUD = [Param("connection", "Подключение Yandex Cloud",
+               help="Имя из «Модели ИИ» с провайдером YandexGPT; пусто — первое такое подключение. "
+                    "Ключ и каталог ниже можно не заполнять"),
+         Param("api_key", "API-ключ (секрет)", "secret",
+               help="Необязательно: имя секрета с ключом AQVN…, IAM-токеном t1.… или OAuth y0_…"),
+         Param("folder_id", "Каталог (folder_id)", help="Необязательно: b1g…")]
 OAUTH = Param("token", "OAuth-токен (секрет)", "secret", required=True, default="yandex_oauth")
 
 
-def _cloud(p: P) -> Dict[str, Any]:
-    return {"api_key": p["api_key"], "folder_id": p["folder_id"]}
+def _cloud(ctx: Context, p: P) -> Dict[str, Any]:
+    """Ключ и каталог: из параметров блока, иначе из подключения YandexGPT в «Модели ИИ»."""
+    conn: Dict[str, Any] = {}
+    if p.get("connection") or not (p.get("api_key") and p.get("folder_id")):
+        conns = ctx.config.get("ai") or {}
+        if p.get("connection"):
+            conn = dict(ctx.ai_connection(p["connection"]))
+        else:
+            conn = dict(next((c for c in conns.values() if c.get("provider") == "yandexgpt" and c.get("is_default")),
+                             None) or next((c for c in conns.values() if c.get("provider") == "yandexgpt"), None) or {})
+    if p.get("api_key"):
+        conn["api_key"] = p["api_key"]
+        conn.pop("secret_error", None)
+    if p.get("folder_id"):
+        conn["folder_id"] = p["folder_id"]
+    if not conn.get("api_key") and not conn.get("secret_error"):
+        raise ValueError("Нет ключа Yandex Cloud: добавьте подключение YandexGPT в «Модели ИИ» "
+                         "или заполните параметры «API-ключ» и «Каталог»")
+    if not llm.clean_key(conn.get("folder_id")):
+        raise ValueError("Не указан каталог Yandex Cloud (folder_id, b1g…)")
+    conn["folder_id"] = llm.clean_key(conn["folder_id"])
+    return conn
 
 
 def _http(token: str, method: str, url: str, **kw: Any) -> Any:
@@ -113,7 +136,7 @@ def disk_publish(ctx: Context, p: P) -> None:
        description="Результат: {text, entities} — для моделей документов entities содержит поля (фамилия, номер…).")
 def vision_ocr(ctx: Context, p: P) -> None:
     with open(os.path.expanduser(p["file"]), "rb") as f:
-        res = ocr.yandex_vision(f.read(), _cloud(p), p["model"] or "page", p["lang"] or "rus+eng")
+        res = ocr.yandex_vision(f.read(), _cloud(ctx, p), p["model"] or "page", p["lang"] or "rus+eng")
     ctx.vars[p["result"]] = {"text": res["text"], "entities": res["entities"]}
 
 
@@ -124,7 +147,7 @@ def vision_ocr(ctx: Context, p: P) -> None:
                Param("temperature", "Температура", "number", default=0.2),
                Param("result", "Ответ в", "variable", required=True, default="answer")])
 def gpt(ctx: Context, p: P) -> None:
-    conn = dict(_cloud(p), provider="yandexgpt", model=p["model"] or "yandexgpt/latest")
+    conn = dict(_cloud(ctx, p), provider="yandexgpt", model=p["model"] or "yandexgpt/latest")
     ctx.vars[p["result"]] = llm.chat(conn, str(p["prompt"]), p["system"] or "",
                                      temperature=float(p["temperature"] if p["temperature"] is not None else 0.2)).strip()
 
@@ -136,14 +159,15 @@ def gpt(ctx: Context, p: P) -> None:
 def translate(ctx: Context, p: P) -> None:
     import httpx
 
+    cloud = _cloud(ctx, p)
     body: Dict[str, Any] = {"targetLanguageCode": p["target"] or "ru", "texts": [str(p["text"])],
-                            "folderId": p["folder_id"]}
+                            "folderId": cloud["folder_id"]}
     if p["source"]:
         body["sourceLanguageCode"] = p["source"]
     r = httpx.post("https://translate.api.cloud.yandex.net/translate/v2/translate", json=body,
-                   headers=llm.yandex_headers(_cloud(p)), timeout=60)
+                   headers=llm.yandex_headers(cloud), timeout=60)
     if r.status_code >= 400:
-        raise RuntimeError(f"Переводчик {r.status_code}: {r.text[:300]}")
+        raise llm.yandex_error("Переводчик", r, cloud["folder_id"])
     ctx.vars[p["result"]] = r.json()["translations"][0]["text"]
 
 
@@ -158,13 +182,14 @@ def speech_to_text(ctx: Context, p: P) -> None:
 
     with open(os.path.expanduser(p["file"]), "rb") as f:
         audio = f.read()
-    params = {"lang": p["lang"] or "ru-RU", "folderId": p["folder_id"], "format": p["format"] or "oggopus"}
+    cloud = _cloud(ctx, p)
+    params = {"lang": p["lang"] or "ru-RU", "folderId": cloud["folder_id"], "format": p["format"] or "oggopus"}
     if params["format"] == "lpcm":
         params["sampleRateHertz"] = "48000"
     r = httpx.post("https://stt.api.cloud.yandex.net/speech/v1/stt:recognize", params=params, content=audio,
-                   headers=llm.yandex_headers(_cloud(p)), timeout=120)
+                   headers=llm.yandex_headers(cloud), timeout=120)
     if r.status_code >= 400:
-        raise RuntimeError(f"SpeechKit {r.status_code}: {r.text[:300]}")
+        raise llm.yandex_error("SpeechKit", r, cloud["folder_id"])
     ctx.vars[p["result"]] = r.json().get("result", "")
 
 

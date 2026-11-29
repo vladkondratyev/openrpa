@@ -1,0 +1,206 @@
+{
+  "name": "Разбор папки «Входящие» по типам документов",
+  "category": "Бэк-офис",
+  "description": "Раскладывает файлы из общей папки по подпапкам: PDF, Excel, Word, сканы, архивы — и ведёт журнал перемещений в CSV. Удобно для сетевых папок отделений.",
+  "minutes_saved": 20,
+  "tags": [
+    "файлы",
+    "CSV"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "входящие",
+        "default": "\\\\fileserver\\Входящие"
+      },
+      {
+        "name": "разобрано",
+        "default": "\\\\fileserver\\Разобрано"
+      }
+    ],
+    "outputs": [
+      "журнал"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Файлы во входящих",
+        "params": {
+          "folder": "{{ входящие }}",
+          "pattern": "*",
+          "result": "файлы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Журнал",
+        "params": {
+          "name": "журнал",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому файлу",
+        "params": {
+          "collection": "файлы",
+          "item": "файл"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "kind",
+        "type": "core.python",
+        "label": "Определить папку",
+        "params": {
+          "code": "расш = os.path.splitext(файл)[1].lower()\nпапка = {'.pdf': 'PDF', '.xlsx': 'Excel', '.xls': 'Excel', '.csv': 'Excel', '.docx': 'Word',\n         '.doc': 'Word', '.jpg': 'Сканы', '.jpeg': 'Сканы', '.png': 'Сканы', '.tif': 'Сканы',\n         '.zip': 'Архивы', '.rar': 'Архивы', '.7z': 'Архивы'}.get(расш, 'Прочее')\nкуда = os.path.join(разобрано, папка)"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "mk",
+        "type": "files.create_folder",
+        "label": "Создать папку",
+        "params": {
+          "path": "{{ куда }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "mv",
+        "type": "files.move",
+        "label": "Переместить",
+        "params": {
+          "source": "{{ файл }}",
+          "target": "{{ куда }}",
+          "overwrite": true
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "log",
+        "type": "core.python",
+        "label": "В журнал",
+        "params": {
+          "code": "журнал.append({'Файл': os.path.basename(файл), 'Папка': папка, 'Время': str(now())[:19]})"
+        },
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Журнал CSV",
+        "params": {
+          "path": "{{ os.path.join(разобрано, 'журнал.csv') }}",
+          "rows": "журнал"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e1",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e2",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "kind"
+      },
+      {
+        "id": "e4",
+        "source": "kind",
+        "sourceHandle": "out",
+        "target": "mk"
+      },
+      {
+        "id": "e5",
+        "source": "mk",
+        "sourceHandle": "out",
+        "target": "mv"
+      },
+      {
+        "id": "e6",
+        "source": "mv",
+        "sourceHandle": "out",
+        "target": "log"
+      },
+      {
+        "id": "e7",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "csv"
+      },
+      {
+        "id": "e8",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

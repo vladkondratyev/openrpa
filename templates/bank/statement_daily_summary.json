@@ -1,0 +1,138 @@
+{
+  "name": "Сводка по выписке за день в Telegram",
+  "category": "Банк",
+  "description": "Разбирает выписку 1С за день: поступления и списания, остаток, пять крупнейших операций. Короткая сводка — финансовому директору в Telegram.",
+  "minutes_saved": 15,
+  "tags": [
+    "выписка",
+    "1С",
+    "Telegram",
+    "казначейство"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "выписка",
+        "default": "D:\\Обмен\\kl_to_1c.txt"
+      },
+      {
+        "name": "счёт",
+        "default": "40702810900000000001"
+      },
+      {
+        "name": "чат",
+        "default": "-1001234567890"
+      }
+    ],
+    "outputs": [
+      "поступило",
+      "списано"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "read",
+        "type": "bank.read_1c",
+        "label": "Выписка",
+        "params": {
+          "path": "{{ выписка }}",
+          "result": "выписка"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "calc",
+        "type": "core.python",
+        "label": "Итоги",
+        "params": {
+          "code": "def сумма(д):\n    return float(str(д.get('Сумма') or 0).replace(',', '.'))\nнаш = счёт.strip()\nприход = [д for д in выписка['documents'] if д.get('ПолучательСчет') == наш]\nрасход = [д for д in выписка['documents'] if д.get('ПлательщикСчет') == наш]\nпоступило, списано = sum(map(сумма, приход)), sum(map(сумма, расход))\nкрупные = sorted(выписка['documents'], key=сумма, reverse=True)[:5]"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "txt",
+        "type": "text.template",
+        "label": "Текст сводки",
+        "params": {
+          "result": "сводка",
+          "template": "Выписка по счёту {{ счёт[-4:] }}:\nПоступило: {{ '{:,.2f}'.format(поступило).replace(',', ' ') }} ({{ len(приход) }} оп.)\nСписано: {{ '{:,.2f}'.format(списано).replace(',', ' ') }} ({{ len(расход) }} оп.)\nКрупнейшие:\n{{ chr(10).join('• %s — %s' % (д.get('Сумма'), (д.get('Получатель') if д in расход else д.get('Плательщик')) or '') for д in крупные) }}"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "tg",
+        "type": "notify.telegram",
+        "label": "В Telegram",
+        "params": {
+          "token": "telegram_bot",
+          "chat_id": "{{ чат }}",
+          "text": "{{ сводка }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "read"
+      },
+      {
+        "id": "e1",
+        "source": "read",
+        "sourceHandle": "out",
+        "target": "calc"
+      },
+      {
+        "id": "e2",
+        "source": "calc",
+        "sourceHandle": "out",
+        "target": "txt"
+      },
+      {
+        "id": "e3",
+        "source": "txt",
+        "sourceHandle": "out",
+        "target": "tg"
+      },
+      {
+        "id": "e4",
+        "source": "tg",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

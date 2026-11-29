@@ -288,7 +288,7 @@
       {
         "id": "e5",
         "source": "w1",
-        "sourceHandle": "out",
+        "sourceHandle": "found",
         "target": "acc"
       },
       {
@@ -342,7 +342,7 @@
       {
         "id": "e14",
         "source": "w2",
-        "sourceHandle": "out",
+        "sourceHandle": "found",
         "target": "shot"
       },
       {
@@ -354,7 +354,7 @@
       {
         "id": "e16",
         "source": "w2",
-        "sourceHandle": "error",
+        "sourceHandle": "not_found",
         "target": "fail"
       },
       {

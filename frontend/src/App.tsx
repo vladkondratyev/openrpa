@@ -13,7 +13,9 @@ import Queues from "./pages/Queues";
 import Robots from "./pages/Robots";
 import Schedules from "./pages/Schedules";
 import Secrets from "./pages/Secrets";
+import Tasks from "./pages/Tasks";
 import Templates from "./pages/Templates";
+import Triggers from "./pages/Triggers";
 import Users from "./pages/Users";
 
 function useHash(): string {
@@ -30,15 +32,17 @@ export function navigate(path: string) {
   window.location.hash = path;
 }
 
-type NavItem = { href: string; label: string; match: string[]; role?: string };
+type NavItem = { href: string; label: string; match: string[]; role?: string; badge?: boolean };
 const NAV: { title: string; items: NavItem[] }[] = [
   {
     title: "Автоматизация",
     items: [
+      { href: "#/tasks", label: "Задачи", match: ["#/tasks"], badge: true },
       { href: "#/processes", label: "Процессы", match: ["#/processes", "#/designer"] },
       { href: "#/templates", label: "Шаблоны", match: ["#/templates"] },
       { href: "#/jobs", label: "Запуски", match: ["#/jobs"] },
       { href: "#/schedules", label: "Расписания", match: ["#/schedules"] },
+      { href: "#/triggers", label: "Триггеры", match: ["#/triggers"] },
       { href: "#/queues", label: "Очереди", match: ["#/queues"] },
     ],
   },
@@ -66,6 +70,14 @@ export default function App() {
   const [needLogin, setNeedLogin] = useState(false);
   const [me, setMe] = useState<Me | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+  const [taskCount, setTaskCount] = useState(0);
+  useEffect(() => {
+    let alive = true;
+    const tick = () => api<{ mine: number }>("/api/tasks/count").then((c) => alive && setTaskCount(c.mine)).catch(() => {});
+    tick();
+    const t = window.setInterval(tick, 15000);
+    return () => { alive = false; window.clearInterval(t); };
+  }, [reloadKey]);
 
   useEffect(() => setUnauthorizedHandler(() => setNeedLogin(true)), []);
   useEffect(() => {
@@ -83,7 +95,10 @@ export default function App() {
     page = <JobDetail key={parts[1]} jobId={Number(parts[1])} />;
   } else if (parts[0] === "jobs") {
     page = <Jobs processId={params.get("process") ? Number(params.get("process")) : undefined} />;
-  } else if (parts[0] === "robots") page = <Robots />;
+  } else if (parts[0] === "tasks") {
+    page = <Tasks key={parts[1] || "list"} me={me} taskId={parts[1] ? Number(parts[1]) : undefined} />;
+  } else if (parts[0] === "triggers") page = <Triggers />;
+  else if (parts[0] === "robots") page = <Robots />;
   else if (parts[0] === "schedules") page = <Schedules />;
   else if (parts[0] === "templates") page = <Templates />;
   else if (parts[0] === "queues") page = <Queues queueId={parts[1] ? Number(parts[1]) : undefined} />;
@@ -119,6 +134,7 @@ export default function App() {
                 .map((n) => (
                   <a key={n.href} href={n.href} className={n.match.some((m) => path.startsWith(m)) ? "active" : ""}>
                     {n.label}
+                    {n.badge && taskCount > 0 && <span className="nav-badge">{taskCount}</span>}
                   </a>
                 ))}
             </div>

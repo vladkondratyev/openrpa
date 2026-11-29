@@ -1,0 +1,237 @@
+{
+  "name": "Уведомления об изменении ставки (Word)",
+  "category": "Банк",
+  "description": "По списку клиентов из Excel формирует персональные уведомления об изменении процентной ставки в Word: ФИО, договор, новая ставка и платёж прописью. Если шаблона нет — робот создаст образец.",
+  "minutes_saved": 90,
+  "tags": [
+    "Word",
+    "кредиты",
+    "документы"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "шаблон",
+        "default": "D:\\Шаблоны\\уведомление_ставка.docx"
+      },
+      {
+        "name": "клиенты",
+        "default": "D:\\Кредиты\\изменение_ставки.xlsx"
+      },
+      {
+        "name": "папка",
+        "default": "D:\\Кредиты\\уведомления"
+      },
+      {
+        "name": "дата",
+        "default": "01.01.2027"
+      }
+    ],
+    "outputs": [],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "tpl",
+        "type": "files.exists",
+        "label": "Шаблон есть?",
+        "params": {
+          "path": "{{ шаблон }}"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "mk",
+        "type": "core.python",
+        "label": "Создать образец шаблона",
+        "params": {
+          "code": "import docx\nд = docx.Document()\nд.add_paragraph('Уважаемый(ая) {клиент}!')\nд.add_paragraph('Сообщаем, что с {дата} ставка по договору № {договор} составит {ставка}% годовых.')\nд.add_paragraph('Ежемесячный платёж: {платёж} руб. ({прописью}).')\nд.add_paragraph('С уважением, Банк')\nos.makedirs(os.path.dirname(os.path.abspath(шаблон)), exist_ok=True)\nд.save(шаблон)"
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Клиенты",
+        "params": {
+          "path": "{{ клиенты }}",
+          "book": "клиенты"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "rows",
+        "type": "excel.read_table",
+        "label": "Строки",
+        "params": {
+          "book": "клиенты",
+          "sheet": "Клиенты",
+          "result": "список"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "dir",
+        "type": "files.create_folder",
+        "label": "Папка писем",
+        "params": {
+          "path": "{{ папка }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому клиенту",
+        "params": {
+          "collection": "список",
+          "item": "к"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "words",
+        "type": "bank.amount_words",
+        "label": "Платёж прописью",
+        "params": {
+          "amount": "{{ к['Платёж'] }}",
+          "result": "прописью"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "doc",
+        "type": "docs.word_fill",
+        "label": "Уведомление",
+        "params": {
+          "template": "{{ шаблон }}",
+          "output": "{{ os.path.join(папка, 'уведомление_' + str(к['Договор']) + '.docx') }}",
+          "values": "{'клиент': к['Клиент'], 'договор': к['Договор'], 'ставка': к['Ставка'], 'платёж': '%.2f' % float(к['Платёж']), 'прописью': прописью, 'дата': дата}"
+        },
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      },
+      {
+        "id": "log",
+        "type": "core.log",
+        "label": "Готово",
+        "params": {
+          "message": "Сформировано уведомлений: {{ len(список) }}"
+        },
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2350,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "tpl"
+      },
+      {
+        "id": "e1",
+        "source": "tpl",
+        "sourceHandle": "true",
+        "target": "book"
+      },
+      {
+        "id": "e2",
+        "source": "tpl",
+        "sourceHandle": "false",
+        "target": "mk"
+      },
+      {
+        "id": "e3",
+        "source": "mk",
+        "sourceHandle": "out",
+        "target": "book"
+      },
+      {
+        "id": "e4",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "rows"
+      },
+      {
+        "id": "e5",
+        "source": "rows",
+        "sourceHandle": "out",
+        "target": "dir"
+      },
+      {
+        "id": "e6",
+        "source": "dir",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e7",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "words"
+      },
+      {
+        "id": "e8",
+        "source": "words",
+        "sourceHandle": "out",
+        "target": "doc"
+      },
+      {
+        "id": "e9",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "log"
+      },
+      {
+        "id": "e10",
+        "source": "log",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

@@ -398,7 +398,11 @@ def claim(body: ClaimIn, db: Session = Depends(get_session)) -> Response:
     job = services.claim_job(db, robot)
     if job is None:
         return Response(status_code=204)
-    return _json(services.job_payload(db, job))
+    try:
+        return _json(services.job_payload(db, job))
+    except Exception as exc:  # запуск уже помечен упавшим с причиной (например, Vault недоступен)
+        log.warning("Запуск #%s не выдан роботу: %s", job.id, exc)
+        return Response(status_code=204)
 
 
 def _agent_job(db: Session, jid: int) -> Job:
@@ -445,8 +449,10 @@ def _json(data: Dict[str, Any]) -> Response:
 
 # ---------------------------------------------------------------- расширения 0.2
 from .api_extra import router as extra_router  # noqa: E402
+from .api_v03 import router as v03_router  # noqa: E402
 
 app.include_router(extra_router)
+app.include_router(v03_router)
 
 # ---------------------------------------------------------------- веб-интерфейс
 if FRONTEND_DIST.exists():

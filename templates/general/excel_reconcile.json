@@ -1,0 +1,266 @@
+{
+  "name": "Сверка двух Excel-таблиц по ключу",
+  "category": "Бэк-офис",
+  "description": "Универсальная сверка: две книги, ключевое поле и поле суммы. Результат — книга с листами «Расхождения», «Только в А», «Только в Б» и сводка в журнале. Подходит для актов сверки, остатков, реестров.",
+  "minutes_saved": 60,
+  "tags": [
+    "сверка",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "файл_а",
+        "default": "D:\\Сверка\\наши_данные.xlsx"
+      },
+      {
+        "name": "файл_б",
+        "default": "D:\\Сверка\\данные_контрагента.xlsx"
+      },
+      {
+        "name": "ключ",
+        "default": "Номер"
+      },
+      {
+        "name": "поле_суммы",
+        "default": "Сумма"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Сверка\\результат.xlsx"
+      }
+    ],
+    "outputs": [
+      "сверка"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "a",
+        "type": "excel.open",
+        "label": "Таблица А",
+        "params": {
+          "path": "{{ файл_а }}",
+          "book": "a",
+          "values_only": true
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ra",
+        "type": "excel.read_table",
+        "label": "Строки А",
+        "params": {
+          "book": "a",
+          "result": "строки_а"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "b",
+        "type": "excel.open",
+        "label": "Таблица Б",
+        "params": {
+          "path": "{{ файл_б }}",
+          "book": "b",
+          "values_only": true
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "rb",
+        "type": "excel.read_table",
+        "label": "Строки Б",
+        "params": {
+          "book": "b",
+          "result": "строки_б"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "cmp",
+        "type": "table.compare",
+        "label": "Сверить",
+        "params": {
+          "left": "строки_а",
+          "right": "строки_б",
+          "key": "{{ ключ }}",
+          "value": "{{ поле_суммы }}",
+          "tolerance": 0.01,
+          "result": "сверка"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out",
+        "type": "excel.open",
+        "label": "Результат",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "w1",
+        "type": "excel.write_table",
+        "label": "Расхождения",
+        "params": {
+          "book": "итог",
+          "sheet": "Расхождения",
+          "rows": "[{'Ключ': m['key'], 'А': m['left'].get(поле_суммы.split('|')[0]), 'Б': m['right'].get(поле_суммы.split('|')[-1]), 'Разница': m['difference']} for m in сверка['mismatched']]"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "w2",
+        "type": "excel.write_table",
+        "label": "Только в А",
+        "params": {
+          "book": "итог",
+          "sheet": "Только в А",
+          "rows": "сверка['only_left']"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "w3",
+        "type": "excel.write_table",
+        "label": "Только в Б",
+        "params": {
+          "book": "итог",
+          "sheet": "Только в Б",
+          "rows": "сверка['only_right']"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "save",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "a"
+      },
+      {
+        "id": "e1",
+        "source": "a",
+        "sourceHandle": "out",
+        "target": "ra"
+      },
+      {
+        "id": "e2",
+        "source": "ra",
+        "sourceHandle": "out",
+        "target": "b"
+      },
+      {
+        "id": "e3",
+        "source": "b",
+        "sourceHandle": "out",
+        "target": "rb"
+      },
+      {
+        "id": "e4",
+        "source": "rb",
+        "sourceHandle": "out",
+        "target": "cmp"
+      },
+      {
+        "id": "e5",
+        "source": "cmp",
+        "sourceHandle": "out",
+        "target": "out"
+      },
+      {
+        "id": "e6",
+        "source": "out",
+        "sourceHandle": "out",
+        "target": "w1"
+      },
+      {
+        "id": "e7",
+        "source": "w1",
+        "sourceHandle": "out",
+        "target": "w2"
+      },
+      {
+        "id": "e8",
+        "source": "w2",
+        "sourceHandle": "out",
+        "target": "w3"
+      },
+      {
+        "id": "e9",
+        "source": "w3",
+        "sourceHandle": "out",
+        "target": "save"
+      },
+      {
+        "id": "e10",
+        "source": "save",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

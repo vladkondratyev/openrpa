@@ -1,0 +1,242 @@
+{
+  "name": "Начисление процентов по вкладам за месяц",
+  "category": "Банк",
+  "description": "Считает проценты по вкладам за период из Excel-реестра (простые и с капитализацией, по фактическим дням), формирует ведомость начислений и сверяет итог с суммой из АБС.",
+  "minutes_saved": 60,
+  "tags": [
+    "вклады",
+    "проценты",
+    "Excel",
+    "сверка"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "файл",
+        "default": "D:\\Вклады\\реестр_вкладов.xlsx"
+      },
+      {
+        "name": "начало",
+        "default": "2026-11-01"
+      },
+      {
+        "name": "конец",
+        "default": "2026-11-30"
+      },
+      {
+        "name": "итог_абс",
+        "default": ""
+      }
+    ],
+    "outputs": [
+      "итого",
+      "расхождение"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Реестр вкладов",
+        "params": {
+          "path": "{{ файл }}",
+          "book": "вклады"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "rows",
+        "type": "excel.read_table",
+        "label": "Вклады",
+        "params": {
+          "book": "вклады",
+          "sheet": "Вклады",
+          "result": "вклады"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "calc",
+        "type": "core.python",
+        "label": "Расчёт процентов",
+        "params": {
+          "code": "import calendar\nс = datetime.date.fromisoformat(начало)\nпо = datetime.date.fromisoformat(конец)\nдней = (по - с).days + 1\nбаза = 366 if calendar.isleap(с.year) else 365\nведомость = []\nfor в in вклады:\n    сумма, ставка = float(в['Сумма']), float(в['Ставка']) / 100\n    if str(в.get('Капитализация')).lower() in ('да', 'true', '1'):\n        проценты = сумма * ((1 + ставка / 12) ** (дней / (база / 12)) - 1)\n    else:\n        проценты = сумма * ставка * дней / база\n    ведомость.append({'Договор': в['Договор'], 'Клиент': в['Клиент'], 'Сумма': сумма,\n                      'Ставка, %': в['Ставка'], 'Дней': дней, 'Проценты': round(проценты, 2)})\nитого = round(sum(в['Проценты'] for в in ведомость), 2)\nрасхождение = round(итого - float(итог_абс or итого), 2)"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "w",
+        "type": "excel.write_table",
+        "label": "Ведомость",
+        "params": {
+          "book": "вклады",
+          "sheet": "Начисления",
+          "rows": "ведомость"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "tot",
+        "type": "excel.append_row",
+        "label": "Итог",
+        "params": {
+          "book": "вклады",
+          "sheet": "Начисления",
+          "values": "['ИТОГО', '', '', '', '', итого]"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "save",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "вклады"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "if",
+        "type": "core.if",
+        "label": "Сходится с АБС?",
+        "params": {
+          "condition": "abs(расхождение) < 1"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "ok",
+        "type": "core.log",
+        "label": "Сошлось",
+        "params": {
+          "message": "Начислено {{ итого }} руб., совпадает с АБС"
+        },
+        "position": {
+          "x": 1030,
+          "y": 380
+        }
+      },
+      {
+        "id": "diff",
+        "type": "core.log",
+        "label": "Расхождение",
+        "params": {
+          "level": "warning",
+          "message": "Расхождение с АБС: {{ расхождение }} руб. (робот {{ итого }}, АБС {{ итог_абс }})"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "book"
+      },
+      {
+        "id": "e1",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "rows"
+      },
+      {
+        "id": "e2",
+        "source": "rows",
+        "sourceHandle": "out",
+        "target": "calc"
+      },
+      {
+        "id": "e3",
+        "source": "calc",
+        "sourceHandle": "out",
+        "target": "w"
+      },
+      {
+        "id": "e4",
+        "source": "w",
+        "sourceHandle": "out",
+        "target": "tot"
+      },
+      {
+        "id": "e5",
+        "source": "tot",
+        "sourceHandle": "out",
+        "target": "save"
+      },
+      {
+        "id": "e6",
+        "source": "save",
+        "sourceHandle": "out",
+        "target": "if"
+      },
+      {
+        "id": "e7",
+        "source": "if",
+        "sourceHandle": "true",
+        "target": "ok"
+      },
+      {
+        "id": "e8",
+        "source": "if",
+        "sourceHandle": "false",
+        "target": "diff"
+      },
+      {
+        "id": "e9",
+        "source": "ok",
+        "sourceHandle": "out",
+        "target": "end"
+      },
+      {
+        "id": "e10",
+        "source": "diff",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

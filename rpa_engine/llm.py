@@ -102,15 +102,129 @@ def _anthropic(conn, model, prompt, system, images, max_tokens, temperature) -> 
 
 
 # ---------------------------------------------------------------- YandexGPT
+# Yandex Cloud принимает три вида учётных данных, и пользователи вставляют любой из них:
+#   • API-ключ сервисного аккаунта — секретная часть «AQVN…» (не ID ключа «aje…»!) → Authorization: Api-Key
+#   • IAM-токен «t1.…» (живёт до 12 ч) → Authorization: Bearer
+#   • OAuth-токен Яндекс ID «y0_…» → обмениваем на IAM-токен
+#   • авторизованный ключ сервисного аккаунта (JSON-файл с private_key) → JWT PS256 → IAM-токен
+IAM_URL = "https://iam.api.cloud.yandex.net/iam/v1/tokens"
+_IAM_CACHE: Dict[str, Any] = {}
+_KEY_PREFIX_RE = re.compile(r"^(api-key|apikey|bearer|oauth)\s*[:=]?\s+", re.I)
+
+
+def clean_key(raw: Any) -> str:
+    """Убирает то, что часто копируют вместе с ключом: пробелы, переносы, кавычки, префикс «Api-Key»."""
+    key = str(raw or "").strip().strip("\"'").strip()
+    if key.startswith("{"):
+        return key
+    key = _KEY_PREFIX_RE.sub("", key)
+    return re.sub(r"\s+", "", key)
+
+
+def yandex_key_kind(key: str) -> str:
+    if key.startswith("{"):
+        return "sa_key"
+    if key.startswith("t1."):
+        return "iam"
+    if re.match(r"^y[0-3]_", key) or (key.startswith("AQAAAA") and len(key) < 64):
+        return "oauth"
+    if re.fullmatch(r"aje[a-z0-9]{17}", key):
+        return "key_id"
+    return "api_key"
+
+
+def _sa_jwt(sa: Dict[str, Any]) -> str:
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import padding
+
+    def b64(data: bytes) -> str:
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+    now = int(time.time())
+    header = {"typ": "JWT", "alg": "PS256", "kid": sa["id"]}
+    payload = {"aud": IAM_URL, "iss": sa["service_account_id"], "iat": now, "exp": now + 3600}
+    signing = f"{b64(json.dumps(header).encode())}.{b64(json.dumps(payload).encode())}"
+    pem = sa["private_key"]
+    pem = pem[pem.find("-----BEGIN"):] if "-----BEGIN" in pem else pem  # в файле перед ключом бывает строка-комментарий
+    key = serialization.load_pem_private_key(pem.encode(), password=None)
+    sig = key.sign(signing.encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32), hashes.SHA256())
+    return f"{signing}.{b64(sig)}"
+
+
+def _iam_token(key: str, kind: str, verify: Any = True) -> str:
+    import httpx
+
+    cached = _IAM_CACHE.get(key)
+    if cached and cached[1] > time.time() + 300:
+        return cached[0]
+    if kind == "oauth":
+        body = {"yandexPassportOauthToken": key}
+    else:
+        try:
+            sa = json.loads(key)
+            body = {"jwt": _sa_jwt(sa)}
+        except (ValueError, KeyError) as exc:
+            raise LLMError("Yandex Cloud: не удалось прочитать авторизованный ключ (JSON с полями id, "
+                           f"service_account_id, private_key): {exc}") from None
+    r = httpx.post(IAM_URL, json=body, timeout=60, verify=verify)
+    if r.status_code >= 400:
+        what = "OAuth-токен" if kind == "oauth" else "авторизованный ключ"
+        raise LLMError(f"Yandex Cloud: {what} не принят при получении IAM-токена ({r.status_code}): {r.text[:300]}")
+    token = r.json()["iamToken"]
+    _IAM_CACHE[key] = (token, time.time() + 11 * 3600)
+    return token
+
+
 def yandex_headers(conn: Dict[str, Any]) -> Dict[str, str]:
-    key = conn.get("api_key") or ""
+    if conn.get("secret_error"):
+        raise LLMError(conn["secret_error"])
+    key = clean_key(conn.get("api_key"))
     if not key:
-        raise LLMError("Yandex Cloud: не указан API-ключ или IAM-токен")
-    auth = f"Bearer {key}" if key.startswith("t1.") else f"Api-Key {key}"
+        raise LLMError("Yandex Cloud: не указан ключ. В подключении заполните поле «Ключ API» "
+                       "(или имя секрета, где лежит API-ключ сервисного аккаунта AQVN…, IAM-токен t1.… или OAuth y0_…)")
+    kind = yandex_key_kind(key)
+    if kind == "key_id":
+        raise LLMError("Yandex Cloud: указан идентификатор API-ключа (aje…), а нужен сам секретный ключ "
+                       "(AQVN…) — он показывается один раз при создании ключа")
+    if kind in ("oauth", "sa_key"):
+        auth = f"Bearer {_iam_token(key, kind, conn.get('verify', True))}"
+    elif kind == "iam":
+        auth = f"Bearer {key}"
+    else:
+        auth = f"Api-Key {key}"
     headers = {"Authorization": auth}
-    if conn.get("folder_id"):
-        headers["x-folder-id"] = conn["folder_id"]
+    folder = clean_key(conn.get("folder_id"))
+    if folder:
+        headers["x-folder-id"] = folder
     return headers
+
+
+def yandex_model_uri(model: str, folder: str) -> str:
+    model = (model or DEFAULT_MODELS["yandexgpt"]).strip()
+    if model.startswith(("gpt://", "ds://", "emb://")):
+        return model
+    if "/" not in model:  # «yandexgpt» → «yandexgpt/latest»
+        model += "/latest"
+    return f"gpt://{folder}/{model}"
+
+
+def yandex_error(service: str, r: Any, folder: str = "") -> LLMError:
+    text = r.text[:400]
+    hint = ""
+    low = text.lower()
+    if r.status_code == 401 or "unknown api key" in low or "unauthenticated" in low:
+        hint = ("ключ не принят. Проверьте, что вставлен секретный ключ целиком (AQVN…), он не отозван, "
+                "а у API-ключа нет ограничения области действия без yc.ai.foundationModels.execute; "
+                "IAM-токен t1.… действует не дольше 12 часов")
+    elif r.status_code == 403 or "permission" in low:
+        hint = (f"нет доступа к каталогу {folder or '(не указан)'}. Выдайте сервисному аккаунту роль "
+                "ai.languageModels.user (для OCR — ai.vision.user, для SpeechKit — ai.speechkit-stt.user) "
+                "именно в этом каталоге и проверьте, что folder_id — ID каталога (b1g…), а не облака")
+    elif r.status_code == 404 or "not found" in low:
+        hint = "модель не найдена: используйте yandexgpt/latest, yandexgpt-lite/latest, yandexgpt/rc или gpt://…"
+    elif "folder" in low:
+        hint = "проверьте folder_id — это ID каталога Yandex Cloud (b1g…), не имя и не ID облака"
+    return LLMError(f"{service} {r.status_code}: {hint + ' — ' if hint else ''}{text}")
 
 
 def _yandex(conn, model, prompt, system, images, max_tokens, temperature) -> str:
@@ -118,19 +232,24 @@ def _yandex(conn, model, prompt, system, images, max_tokens, temperature) -> str
 
     if images:
         raise LLMError("YandexGPT не принимает изображения: для документов используйте Yandex Vision OCR")
-    folder = conn.get("folder_id")
-    if not folder:
-        raise LLMError("YandexGPT: укажите идентификатор каталога (folder_id)")
-    uri = model if model.startswith(("gpt://", "ds://")) else f"gpt://{folder}/{model}"
+    folder = clean_key(conn.get("folder_id"))
+    if not folder and not model.startswith(("gpt://", "ds://")):
+        raise LLMError("YandexGPT: укажите идентификатор каталога (folder_id, b1g…)")
+    uri = yandex_model_uri(model, folder)
     messages = ([{"role": "system", "text": system}] if system else []) + [{"role": "user", "text": prompt}]
     body = {"modelUri": uri, "completionOptions": {"stream": False, "maxTokens": str(min(max_tokens, 8000)),
                                                    "temperature": 0.1 if temperature is None else temperature},
             "messages": messages}
     base = (conn.get("base_url") or "https://llm.api.cloud.yandex.net").rstrip("/")
-    r = httpx.post(f"{base}/foundationModels/v1/completion", json=body, headers=yandex_headers(conn),
-                   timeout=180, verify=conn.get("verify", True))
+    if base.endswith("/v1"):  # вставили адрес OpenAI-совместимого API
+        base = base[:-3]
+    try:
+        r = httpx.post(f"{base}/foundationModels/v1/completion", json=body, headers=yandex_headers(conn),
+                       timeout=180, verify=conn.get("verify", True))
+    except httpx.HTTPError as exc:
+        raise LLMError(f"YandexGPT: нет связи с {base}: {exc}") from None
     if r.status_code >= 400:
-        raise LLMError(f"YandexGPT {r.status_code}: {r.text[:400]}")
+        raise yandex_error("YandexGPT", r, folder)
     alts = r.json().get("result", {}).get("alternatives", [])
     return alts[0]["message"]["text"] if alts else ""
 

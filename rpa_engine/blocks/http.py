@@ -55,6 +55,11 @@ AUTH = [Param("username", "Логин (Basic)"), Param("password", "Пароль
         Param("fail_on_error", "Ошибка при коде ≥ 400", "boolean", default=True),
         Param("save_to", "Сохранить ответ в файл"),
         Param("result", "Ответ в переменную", "variable", default="response"),
+        Param("tls", "TLS", "select", default="стандартный", options=["стандартный", "ГОСТ (КриптоПро)"],
+              help="ГОСТ — через curl из состава КриптоПро CSP (RPA_GOST_CURL, по умолчанию "
+                   "/opt/cprocsp/bin/amd64/curl): для госсервисов и банковских шлюзов с ГОСТ-сертификатами"),
+        Param("curl_args", "Доп. ключи curl (ГОСТ)",
+              help="Например клиентский сертификат по документации вашей версии КриптоПро"),
     ],
     description="Результат: {status, headers, json, text}. Ответ JSON разбирается автоматически.",
 )
@@ -72,8 +77,11 @@ def request(ctx: Context, p: P) -> None:
             kwargs["content"] = open(os.path.expanduser(str(body)), "rb").read()
         else:
             kwargs["content"] = str(body).encode()
-    with _client(p) as c:
-        r = c.request(p["method"] or "GET", p["url"], **kwargs)
+    if (p.get("tls") or "").startswith("ГОСТ"):
+        r = gost_request(p["method"] or "GET", p["url"], kwargs, p)
+    else:
+        with _client(p) as c:
+            r = c.request(p["method"] or "GET", p["url"], **kwargs)
     if p["save_to"]:
         with open(os.path.expanduser(p["save_to"]), "wb") as f:
             f.write(r.content)
@@ -91,6 +99,49 @@ def request(ctx: Context, p: P) -> None:
     ctx.log(f"{p['method'] or 'GET'} {p['url']} → {r.status_code}")
     if p["fail_on_error"] and r.status_code >= 400:
         raise RuntimeError(f"Сервер ответил {r.status_code}: {r.text[:500]}")
+
+
+def gost_request(method: str, url: str, kwargs: Dict[str, Any], p: P) -> Any:
+    """HTTP-запрос через curl КриптоПро (ГОСТ-TLS). Возвращает httpx.Response для единообразия."""
+    import platform
+    import shlex
+    import subprocess
+    import tempfile
+
+    import httpx
+
+    curl = os.environ.get("RPA_GOST_CURL") or ("/opt/cprocsp/bin/amd64/curl" if platform.system() == "Linux"
+                                               else "curl")
+    req = httpx.Request(method, url, params=kwargs.get("params") or None, headers=kwargs.get("headers") or None,
+                        json=kwargs.get("json"), data=kwargs.get("data"), content=kwargs.get("content"))
+    body = req.read()
+    with tempfile.TemporaryDirectory() as tmp:
+        hdr, out = os.path.join(tmp, "h"), os.path.join(tmp, "b")
+        cmd = [curl, "-sS", "-X", method, str(req.url), "-D", hdr, "-o", out,
+               "--max-time", str(int(float(p.get("timeout") or 60)))]
+        for k, v in req.headers.items():
+            if k.lower() not in ("host", "content-length", "accept-encoding", "connection"):
+                cmd += ["-H", f"{k}: {v}"]
+        if p.get("username"):
+            cmd += ["-u", f"{p['username']}:{p.get('password') or ''}"]
+        if not p.get("verify", True):
+            cmd.append("-k")
+        if body:
+            cmd += ["--data-binary", "@-"]
+        cmd += shlex.split(p.get("curl_args") or "")
+        try:
+            proc = subprocess.run(cmd, input=body, capture_output=True, timeout=float(p.get("timeout") or 60) + 15)
+        except FileNotFoundError:
+            raise RuntimeError(f"Не найден {curl}: установите КриптоПро CSP с curl или задайте RPA_GOST_CURL") from None
+        if proc.returncode != 0:
+            raise RuntimeError(f"ГОСТ-TLS (curl, код {proc.returncode}): {proc.stderr.decode('utf-8', 'replace')[:400]}")
+        raw_headers = open(hdr, "rb").read().decode("latin-1")
+        content = open(out, "rb").read() if os.path.exists(out) else b""
+    block_ = [b for b in raw_headers.replace("\r\n", "\n").split("\n\n") if b.strip()][-1]  # последний ответ (после 100/редиректов)
+    lines = block_.strip().split("\n")
+    status = int(lines[0].split()[1])
+    headers = [tuple(x.strip() for x in ln.split(":", 1)) for ln in lines[1:] if ":" in ln]
+    return httpx.Response(status, headers=headers, content=content, request=req)
 
 
 @block(

@@ -257,7 +257,7 @@ def yandex_vision(image: bytes, conn: Dict[str, Any], model: str = "page", lang:
     base = (conn.get("ocr_url") or "https://ocr.api.cloud.yandex.net").rstrip("/")
     r = httpx.post(f"{base}/ocr/v1/recognizeText", json=body, headers=llm.yandex_headers(conn), timeout=120)
     if r.status_code >= 400:
-        raise RuntimeError(f"Yandex Vision OCR {r.status_code}: {r.text[:400]}")
+        raise llm.yandex_error("Yandex Vision OCR", r, str(conn.get("folder_id") or ""))
     ann = (r.json().get("result") or {}).get("textAnnotation") or {}
     width, height = float(ann.get("width") or 1), float(ann.get("height") or 1)
     words = []

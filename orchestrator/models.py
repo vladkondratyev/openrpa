@@ -231,6 +231,76 @@ class OcrTemplate(Base):
     updated_at = Column(DateTime, default=utcnow)
 
 
+class HumanTask(Base):
+    """Задача сотруднику: проверить распознанное, согласовать платёж, ввести недостающее."""
+    __tablename__ = "human_tasks"
+    id = Column(Integer, primary_key=True)
+    title = Column(String(300), nullable=False)
+    description = Column(Text, default="")
+    form = Column(JSON, default=list)        # [{name, label, type, options, required}]
+    data = Column(JSON, default=dict)        # предзаполненные значения
+    decisions = Column(JSON, default=list)   # ["Подтвердить", "Отклонить"]
+    status = Column(String(20), default="pending", index=True)  # pending | done | cancelled | expired
+    decision = Column(String(100), nullable=True)
+    result = Column(JSON, nullable=True)     # значения формы после проверки
+    comment = Column(Text, default="")
+    assignee_role = Column(String(20), default="operator")
+    assignee_user = Column(String(200), nullable=True)
+    priority = Column(Integer, default=0)
+    job_id = Column(Integer, nullable=True, index=True)
+    process_name = Column(String(200), default="")
+    on_complete_process = Column(String(200), nullable=True)  # запустить процесс, когда задачу закроют
+    completed_job_id = Column(Integer, nullable=True)
+    created_at = Column(DateTime, default=utcnow, index=True)
+    due_at = Column(DateTime, nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    completed_by = Column(String(200), nullable=True)
+
+
+class TaskFile(Base):
+    __tablename__ = "human_task_files"
+    id = Column(Integer, primary_key=True)
+    task_id = Column(Integer, ForeignKey("human_tasks.id", ondelete="CASCADE"), index=True, nullable=False)
+    name = Column(String(300), nullable=False)
+    content_type = Column(String(100), default="application/octet-stream")
+    data = Column(LargeBinary, nullable=False)
+
+
+class Trigger(Base):
+    """Запуск процесса по событию: вебхук, новый файл в папке, новое письмо."""
+    __tablename__ = "triggers"
+    id = Column(Integer, primary_key=True)
+    name = Column(String(200), nullable=False)
+    kind = Column(String(20), nullable=False)  # webhook | file | email
+    process_id = Column(Integer, ForeignKey("processes.id", ondelete="CASCADE"), nullable=False)
+    enabled = Column(Boolean, default=True)
+    config = Column(JSON, default=dict)
+    inputs = Column(JSON, default=dict)        # постоянные входные данные
+    required_tags = Column(JSON, default=list)
+    token = Column(String(100), nullable=True, unique=True)  # для вебхука
+    state = Column(JSON, default=dict)         # служебное: увиденные файлы, время проверки
+    last_fired_at = Column(DateTime, nullable=True)
+    last_checked_at = Column(DateTime, nullable=True)
+    last_error = Column(Text, nullable=True)
+    fired = Column(Integer, default=0)
+    created_at = Column(DateTime, default=utcnow)
+
+
+class SelectorFix(Base):
+    """Селектор, который робот восстановил сам: предложение заменить его в процессе."""
+    __tablename__ = "selector_fixes"
+    id = Column(Integer, primary_key=True)
+    process_id = Column(Integer, nullable=True, index=True)
+    job_id = Column(Integer, nullable=True)
+    node_id = Column(String(100), nullable=False)
+    old = Column(Text, nullable=False)
+    new = Column(Text, nullable=False)
+    reason = Column(Text, default="")
+    status = Column(String(20), default="new", index=True)  # new | applied | dismissed
+    hits = Column(Integer, default=1)
+    created_at = Column(DateTime, default=utcnow)
+
+
 # Колонки, добавленные после 0.1.0: create_all не меняет существующие таблицы.
 _MIGRATIONS = {
     "processes": {"minutes_saved": "INTEGER DEFAULT 0"},

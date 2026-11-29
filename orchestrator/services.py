@@ -7,7 +7,7 @@ import logging
 import os
 import re
 import threading
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from croniter import croniter
 from sqlalchemy import func, select, update
@@ -19,7 +19,7 @@ from .models import (
 )
 
 log = logging.getLogger("rpa.orchestrator")
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 
 ROBOT_ONLINE_SECONDS = 30      # робот онлайн, если heartbeat был не позже
 ROBOT_LOST_SECONDS = 120       # запуск падает, если его робот молчит дольше
@@ -146,25 +146,57 @@ def ai_connections(db: Session, with_keys: bool = True) -> Dict[str, Dict[str, A
                 "folder_id": c.folder_id, "verify": c.verify, "is_default": c.is_default}
         if with_keys and c.secret_name:
             sec = db.execute(select(Secret).where(Secret.name == c.secret_name)).scalar_one_or_none()
-            conn["api_key"] = decrypt(sec.value_enc) if sec else ""
+            try:
+                conn["api_key"] = decrypt(sec.value_enc) if sec else ""
+            except Exception as exc:  # одна битая модель не должна ломать все запуски
+                conn["api_key"], conn["secret_error"] = "", f"Модель «{c.name}»: {exc}"
+                sec = None
+            if sec is not None and conn["api_key"].startswith("vault:"):
+                from .vault import maybe_resolve
+
+                try:
+                    conn["api_key"] = maybe_resolve(conn["api_key"])
+                except Exception as exc:
+                    conn["api_key"], conn["secret_error"] = "", f"Модель «{c.name}»: {exc}"
+            if sec is None:
+                conn["secret_error"] = (f"Модель «{c.name}»: секрет «{c.secret_name}» не найден. Откройте подключение "
+                                        "и вставьте ключ в поле «Ключ API»")
         out[c.name] = conn
     return out
 
 
-def job_payload(db: Session, job: Job) -> Dict[str, Any]:
+def runtime(db: Session, definition: Dict[str, Any], audit_job: Optional[int] = None,
+            username: str = "", problems: Optional[List[str]] = None) -> Tuple[Dict[str, str], Dict[str, Any]]:
+    """Секреты, нужные процессу, и настройки платформы (модели ИИ, OCR-шаблоны).
+    Ссылки vault:… разворачиваются здесь, в базе оркестратора пароль не хранится."""
     from .security import decrypt
+    from .vault import maybe_resolve
 
-    names = referenced_secrets(job.definition or {})
+    names = referenced_secrets(definition or {})
     secrets: Dict[str, str] = {}
     for sec in db.execute(select(Secret).where(Secret.name.in_(names))).scalars() if names else []:
-        secrets[sec.name] = decrypt(sec.value_enc)
-    if secrets:
-        db.add(AuditLog(username=job.executed_by or "", action="secret.deliver", entity="job", entity_id=str(job.id),
+        try:
+            secrets[sec.name] = maybe_resolve(decrypt(sec.value_enc))
+        except Exception as exc:
+            if problems is None:  # обычный запуск: без секрета процесс не выполнить
+                raise RuntimeError(f"секрет «{sec.name}»: {exc}") from None
+            problems.append(f"секрет «{sec.name}»: {exc}")
+    if secrets and audit_job is not None:
+        db.add(AuditLog(username=username, action="secret.deliver", entity="job", entity_id=str(audit_job),
                         details={"secrets": sorted(secrets)}))
         db.commit()
     templates = [t.definition for t in db.execute(select(OcrTemplate)).scalars()]
+    return secrets, {"ai": ai_connections(db), "ocr_templates": templates}
+
+
+def job_payload(db: Session, job: Job) -> Dict[str, Any]:
+    try:
+        secrets, config = runtime(db, job.definition or {}, job.id, job.executed_by or "")
+    except Exception as exc:  # например, Vault недоступен: запуск падает с понятной причиной
+        finish_job(db, job, "failed", f"Не удалось получить секреты: {exc}")
+        raise
     return {"id": job.id, "process_name": job.process_name, "definition": job.definition, "inputs": job.inputs,
-            "secrets": secrets, "config": {"ai": ai_connections(db), "ocr_templates": templates}}
+            "secrets": secrets, "config": config}
 
 
 # ---------------------------------------------------------------- очереди
@@ -334,6 +366,10 @@ class Scheduler(threading.Thread):
             run_due_schedules(db)
             fail_lost_jobs(db)
             run_queue_triggers(db)
+            from . import triggers
+
+            triggers.poll_all(db)
+            triggers.expire_tasks(db)
         except Exception:
             log.exception("Ошибка планировщика")
             db.rollback()

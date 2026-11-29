@@ -1,0 +1,939 @@
+"""Сквозной прогон КАЖДОГО шаблона из templates/ на тестовых данных.
+
+Внешний мир подменён «стендом»: ЦБ РФ, ЕГРЮЛ, Telegram, Yandex Cloud (YandexGPT, Vision,
+SpeechKit, Переводчик, Трекер, Мессенджер, Диск, Object Storage), 1С OData, CRM, почта
+IMAP/SMTP, SQL (SQLite), очереди оркестратора и модели ИИ. Excel, CSV, Word, PDF, XML,
+файлы, выражения и логика графа выполняются по-настоящему. Экранные блоки (web, desktop,
+vision) — заглушки: им нужен живой экран.
+
+Новый шаблон без сценария здесь — падение теста: так шаблоны не устаревают молча.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import re
+import smtplib
+import sys
+import imaplib
+from email.message import EmailMessage
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Tuple
+
+import httpx
+import openpyxl
+import pytest
+
+from rpa_engine import Context, banking, ocr, run_process
+from rpa_engine.registry import get_block
+
+ROOT = Path(__file__).resolve().parent.parent
+TEMPLATES = sorted((ROOT / "templates").glob("*/*.json"))
+YA_KEY = "AQVNfakefakefakefakefakefakefakefake12"
+TODAY = dt.date.today()
+
+
+# ================================================================ помощники для данных
+def valid_account(bik: str, prefix: str = "40702810") -> str:
+    """Счёт с правильным ключом для БИК (ключ — 9-я цифра)."""
+    for tail in range(1, 10_000):
+        base = f"{prefix}0{tail:011d}"
+        for d in "0123456789":
+            acc = base[:8] + d + base[9:]
+            if banking.check_account(acc, bik):
+                return acc
+    raise AssertionError("не подобрать счёт")
+
+
+BIK = "044525225"
+ACC_OK = valid_account(BIK)
+ACC_OK2 = valid_account(BIK, "40817810")
+ACC_BAD = ACC_OK[:8] + str((int(ACC_OK[8]) + 1) % 10) + ACC_OK[9:]
+INN_OK, INN_OK2, INN_FL, INN_BAD = "7707083893", "7736207543", "500100732259", "7707083894"
+
+
+def write_xlsx(path: Path, sheet: str, rows: List[Dict[str, Any]]) -> Path:
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet
+    keys = list(rows[0].keys())
+    ws.append(keys)
+    for r in rows:
+        ws.append([r.get(k) for k in keys])
+    wb.save(path)
+    return path
+
+
+def read_xlsx(path: Path, sheet: str) -> List[List[Any]]:
+    wb = openpyxl.load_workbook(path)
+    return [list(r) for r in wb[sheet].iter_rows(values_only=True)]
+
+
+def write_csv(path: Path, rows: List[Dict[str, Any]], delim: str = ";") -> Path:
+    keys = list(rows[0].keys())
+    lines = [delim.join(keys)] + [delim.join(str(r[k]) for k in keys) for r in rows]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8-sig")
+    return path
+
+
+def statement_1c(path: Path, account: str, docs: List[Dict[str, Any]]) -> Path:
+    path.write_bytes(banking.build_1c_payments(docs, account).encode("cp1251"))
+    return path
+
+
+def make_pdf(path: Path, text: str) -> Path:
+    """Минимальный PDF с текстовым слоем (кириллица через ToUnicode) — для pypdf."""
+    chars = sorted(set(text.replace("\n", "")))
+    assert len(chars) < 250
+    code = {c: i + 1 for i, c in enumerate(chars)}
+    lines = text.split("\n")
+    stream = "BT /F1 11 Tf 40 800 Td 14 TL\n" + "".join(
+        "<" + "".join(f"{code[c]:02X}" for c in ln) + "> Tj T*\n" for ln in lines) + "ET"
+    bf = []
+    for i in range(0, len(chars), 90):
+        part = chars[i:i + 90]
+        bf.append(f"{len(part)} beginbfchar\n" + "\n".join(f"<{code[c]:02X}> <{ord(c):04X}>" for c in part)
+                  + "\nendbfchar")
+    cmap = ("/CIDInit /ProcSet findresource begin 12 dict begin begincmap /CMapName /T def "
+            "1 begincodespacerange <00> <FF> endcodespacerange\n" + "\n".join(bf) +
+            "\nendcmap CMapName currentdict /CMap defineresource pop end end")
+    objs = ["<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> "
+            "/Contents 5 0 R >>",
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>",
+            f"<< /Length {len(stream.encode())} >>\nstream\n{stream}\nendstream",
+            f"<< /Length {len(cmap.encode())} >>\nstream\n{cmap}\nendstream"]
+    out = b"%PDF-1.4\n"
+    offsets = []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += f"{i} 0 obj\n{o}\nendobj\n".encode()
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode()
+    out += "".join(f"{o:010d} 00000 n \n" for o in offsets).encode()
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(out)
+    return path
+
+
+def make_docx(path: Path, paragraphs: List[str]) -> Path:
+    import docx
+
+    d = docx.Document()
+    for p in paragraphs:
+        d.add_paragraph(p)
+    d.save(path)
+    return path
+
+
+def mail(subject: str, text: str, sender: str = "client@mail.ru",
+         attachments: Tuple[Tuple[str, bytes], ...] = ()) -> bytes:
+    m = EmailMessage()
+    m["From"], m["To"], m["Subject"] = sender, "robot@bank.ru", subject
+    m["Date"] = "Sat, 28 Nov 2026 10:00:00 +0300"
+    m.set_content(text)
+    for name, data in attachments:
+        m.add_attachment(data, maintype="application", subtype="octet-stream", filename=name)
+    return m.as_bytes()
+
+
+# ================================================================ стенд
+class World:
+    def __init__(self, tmp: Path) -> None:
+        self.tmp = tmp
+        self.http_log: List[Tuple[str, str]] = []
+        self.telegram: List[str] = []
+        self.tracker: List[Dict[str, Any]] = []
+        self.messenger: List[str] = []
+        self.disk: List[str] = []
+        self.s3: List[str] = []
+        self.crm: List[Any] = []
+        self.onec_created: List[Dict[str, Any]] = []
+        self.onec_rows: List[Dict[str, Any]] = []
+        self.inbox: List[bytes] = []
+        self.sent: List[EmailMessage] = []
+        self.queues: Dict[str, List[Dict[str, Any]]] = {}
+        self.finished: List[Tuple[int, str, Dict[str, Any]]] = []
+        self.ui_calls: List[str] = []
+        self.web_table: List[Dict[str, Any]] = []
+        self.ocr_text = ""
+        self.egrul: Dict[str, List[Dict[str, Any]]] = {}
+        self.key_rates = [(TODAY - dt.timedelta(days=40), 21.0), (TODAY, 19.0)]
+        self.sites = {"ok.example": 200, "down.example": 503}
+        self.api_items = [{"id": i, "name": f"Сделка {i}"} for i in range(1, 6)]
+        self.db_url = f"sqlite:///{tmp / 'abs.db'}"
+        self.tasks: List[Dict[str, Any]] = []
+        self.task_answers: List[Tuple[str, Dict[str, Any], str]] = []
+        self.focus: Dict[str, Any] = {}
+        self.crm_checks: List[Any] = []
+        self._ids = 0
+
+    # ---------- HTTP ----------
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        url, host, path = str(request.url), request.url.host, request.url.path
+        self.http_log.append((request.method, url))
+        body = request.read()
+
+        def js() -> Any:
+            return json.loads(body or b"{}")
+
+        def ok(data: Any = None, status: int = 200) -> httpx.Response:
+            return httpx.Response(status, json={} if data is None else data)
+
+        if host == "www.cbr.ru" and "XML_daily" in path:
+            xml = (f'<?xml version="1.0" encoding="windows-1251"?><ValCurs Date="{TODAY:%d.%m.%Y}" name="Foreign">'
+                   '<Valute><NumCode>840</NumCode><CharCode>USD</CharCode><Nominal>1</Nominal><Name>Доллар</Name>'
+                   '<Value>92,50</Value></Valute><Valute><NumCode>978</NumCode><CharCode>EUR</CharCode>'
+                   '<Nominal>1</Nominal><Name>Евро</Name><Value>100,10</Value></Valute><Valute><NumCode>156'
+                   '</NumCode><CharCode>CNY</CharCode><Nominal>10</Nominal><Name>Юань</Name><Value>127,00</Value>'
+                   '</Valute></ValCurs>')
+            return httpx.Response(200, content=xml.encode("cp1251"))
+        if host == "www.cbr.ru" and "DailyInfo" in path:
+            krs = "".join(f"<KR><DT>{d.isoformat()}T00:00:00+03:00</DT><Rate>{r}</Rate></KR>" for d, r in self.key_rates)
+            return httpx.Response(200, content=(
+                '<?xml version="1.0"?><soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope">'
+                f'<soap:Body><KeyRateXMLResponse xmlns="http://web.cbr.ru/"><KeyRateXMLResult><KeyRate>{krs}'
+                '</KeyRate></KeyRateXMLResult></KeyRateXMLResponse></soap:Body></soap:Envelope>').encode())
+        if host == "egrul.nalog.ru":
+            if request.method == "POST":
+                q = httpx.QueryParams(body.decode())["query"]
+                return ok({"t": q})
+            return ok({"rows": self.egrul.get(path.rsplit("/", 1)[-1], [])})
+        if host == "api.telegram.org":
+            if path.endswith("sendMessage"):
+                self.telegram.append(js()["text"])
+            else:
+                self.telegram.append("[файл] " + body.decode("utf-8", "ignore"))
+            return ok({"ok": True})
+        if host == "llm.api.cloud.yandex.net":
+            assert request.headers["Authorization"] == f"Api-Key {YA_KEY}", request.headers["Authorization"]
+            data = js()
+            assert data["modelUri"].startswith("gpt://b1gfolder/"), data["modelUri"]
+            return ok({"result": {"alternatives": [{"message": {"role": "assistant",
+                                                                "text": self.llm(data["messages"][-1]["text"])}}]}})
+        if host == "llm.fake":
+            prompt = js()["messages"][-1]["content"]
+            return ok({"choices": [{"message": {"content": self.llm(prompt if isinstance(prompt, str) else "")}}]})
+        if host == "ocr.api.cloud.yandex.net":
+            assert request.headers["Authorization"] == f"Api-Key {YA_KEY}"
+            ents = [{"name": k, "text": v} for k, v in {
+                "number": "4509 235857", "surname": "ИВАНОВ", "name": "ИВАН", "middle_name": "ИВАНОВИЧ",
+                "birth_date": "01.02.1985", "gender": "МУЖ", "birth_place": "Г. МОСКВА",
+                "issued_by": "ОТДЕЛОМ УФМС", "issue_date": "10.03.2015", "subdivision": "770-001"}.items()]
+            return ok({"result": {"textAnnotation": {"width": 100, "height": 100, "blocks": [], "entities": ents,
+                                                     "fullText": "ПАСПОРТ РОССИЙСКАЯ ФЕДЕРАЦИЯ"}}})
+        if host == "translate.api.cloud.yandex.net":
+            return ok({"translations": [{"text": "ПЕРЕВОД: " + js()["texts"][0]}]})
+        if host == "stt.api.cloud.yandex.net":
+            return ok({"result": "здравствуйте заблокируйте мою карту я её потерял"})
+        if host == "api.tracker.yandex.net":
+            self.tracker.append(js())
+            return ok({"key": f"{js()['queue']}-{len(self.tracker)}"}, 201)
+        if host == "botapi.messenger.yandex.net":
+            self.messenger.append(js()["text"])
+            return ok({"ok": True})
+        if host == "cloud-api.yandex.net":
+            if path.endswith("/upload"):
+                self.disk.append(request.url.params["path"])
+                return ok({"href": "https://uploader.fake/put"})
+            return ok({"public_url": "https://disk.yandex.ru/d/x"})
+        if host == "uploader.fake":
+            return httpx.Response(201)
+        if host == "storage.yandexcloud.net":
+            self.s3.append(path)
+            return httpx.Response(200, headers={"ETag": '"x"'})
+        if host == "1c-srv":
+            if request.method == "GET":
+                return ok({"value": self.onec_rows})
+            self.onec_created.append(js())
+            return ok({"Ref_Key": "guid-1"}, 201)
+        if host == "focus-api.kontur.ru":
+            inn = request.url.params.get("inn")
+            return ok([self.focus[inn]] if inn in self.focus else [])
+        if host == "crm.bank.local" and path.endswith("/check"):
+            self.crm_checks.append(js())
+            return ok({"ok": True})
+        if host == "crm.bank.local":
+            self.crm.append(js())
+            return ok({"id": len(self.crm)}, 201)
+        if host in self.sites:
+            return httpx.Response(self.sites[host], text="ok")
+        if host == "no-route.example":
+            raise httpx.ConnectError("нет маршрута")
+        if host == "api.example":
+            page, limit = int(request.url.params["page"]), int(request.url.params["limit"])
+            assert request.headers["Authorization"] == "Bearer api-secret"
+            return ok({"items": self.api_items[(page - 1) * limit: page * limit]})
+        raise AssertionError(f"Стенд: неожиданный запрос {request.method} {url}")
+
+    # ---------- модель ИИ ----------
+    def llm(self, prompt: str) -> str:
+        if "Отнеси текст к одной категории" in prompt:
+            text = prompt.rsplit("Текст:", 1)[-1].lower()
+            return "блокировка карты" if "карт" in text else "другое"
+        if "Извлеки поля" in prompt:
+            return json.dumps({"фио": "Иванов Иван Иванович", "инн": INN_FL, "доход": 150000, "сумма": 1000000,
+                               "срок": 36, "телефон": "+79990000000"}, ensure_ascii=False)
+        if "Перескажи кратко" in prompt:
+            return "1. Главное\n2. Сроки\n3. Суммы"
+        if "Обращение клиента" in prompt:
+            return "Здравствуйте! Мы разберёмся. Служба заботы о клиентах"
+        return "ок"
+
+    # ---------- очереди оркестратора ----------
+    def queue_add(self, name: str, payload: List[Dict[str, Any]]) -> int:
+        q = self.queues.setdefault(name, [])
+        for p in payload:
+            self._ids += 1
+            q.append(dict(p, id=self._ids))
+        return len(payload)
+
+    def queue_next(self, name: str) -> Any:
+        q = self.queues.get(name) or []
+        return q.pop(0) if q else None
+
+    def queue_finish(self, item_id: int, status: str, **kw: Any) -> None:
+        self.finished.append((item_id, status, kw))
+
+    def run_process(self, *a: Any, **kw: Any) -> Dict[str, Any]:
+        return {"status": "success"}
+
+    # ---------- задачи сотрудникам: решения берутся из task_answers по порядку ----------
+    def task_create(self, task: Dict[str, Any]) -> int:
+        self.tasks.append(task)
+        return len(self.tasks)
+
+    def task_get(self, task_id: int) -> Dict[str, Any]:
+        task = self.tasks[task_id - 1]
+        decision, values, comment = (self.task_answers.pop(0) if self.task_answers
+                                     else (task["decisions"][0], {}, ""))
+        return {"id": task_id, "status": "done", "decision": decision, "values": {**task["data"], **values},
+                "user": "оператор", "comment": comment, "data": task["data"]}
+
+    def task_cancel(self, task_id: int) -> Dict[str, Any]:
+        return {"id": task_id, "status": "expired"}
+
+
+class FakeIMAP:
+    world: World
+
+    def __init__(self, *a: Any, **kw: Any) -> None:
+        pass
+
+    def starttls(self, *a: Any) -> None: ...
+    def login(self, *a: Any) -> None: ...
+    def select(self, *a: Any) -> Tuple[str, list]: return "OK", [b"1"]
+    def expunge(self) -> None: ...
+    def logout(self) -> None: ...
+
+    def uid(self, cmd: str, *args: Any) -> Tuple[str, list]:
+        if cmd == "SEARCH":
+            return "OK", [" ".join(str(i + 1) for i in range(len(self.world.inbox))).encode()]
+        if cmd == "FETCH":
+            raw = self.world.inbox[int(args[0]) - 1]
+            return "OK", [(b"1 (BODY[] {%d}" % len(raw), raw), b")"]
+        return "OK", [b""]
+
+
+class FakeSMTP:
+    world: World
+
+    def __init__(self, *a: Any, **kw: Any) -> None: ...
+    def starttls(self, *a: Any, **kw: Any) -> None: ...
+    def login(self, *a: Any) -> None: ...
+    def quit(self) -> None: ...
+
+    def send_message(self, msg: EmailMessage) -> None:
+        self.world.sent.append(msg)
+
+
+UI_RESULTS = {"desktop.get_text": "15", "web.get_text": "текст", "vision.ocr": "текст"}
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    w = World(tmp_path)
+    w.mp = monkeypatch
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, req: w.handle(req))
+    FakeIMAP.world = FakeSMTP.world = w
+    monkeypatch.setattr(imaplib, "IMAP4_SSL", FakeIMAP)
+    monkeypatch.setattr(imaplib, "IMAP4", FakeIMAP)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", FakeSMTP)
+    monkeypatch.setattr(smtplib, "SMTP", FakeSMTP)
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    # SQL: любые подключения процессов → SQLite стенда
+    from sqlalchemy import create_engine
+
+    from rpa_engine.blocks import data as data_blocks
+    engine = create_engine(w.db_url, future=True)
+    monkeypatch.setattr(data_blocks, "_engine", lambda ctx, p: engine)
+    # OCR Tesseract → текст «скана» из стенда (Yandex Vision идёт через HTTP-стенд)
+    real_recognize = ocr.recognize
+
+    def recognize(image, engine_="tesseract", *a, **kw):
+        if engine_ == "tesseract":
+            return {"text": w.ocr_text, "words": [], "entities": {}}
+        return real_recognize(image, engine_, *a, **kw)
+    monkeypatch.setattr(ocr, "recognize", recognize)
+    # экранные блоки — заглушки
+    from rpa_engine import catalog
+    for b in catalog():
+        if b["type"].split(".")[0] in ("web", "desktop", "vision"):
+            bdef = get_block(b["type"])
+            outs = [o["name"] for o in b["outputs"]]
+
+            def stub(ctx, p, _t=b["type"], _outs=outs):
+                w.ui_calls.append(_t)
+                if p.get("result"):
+                    ctx.vars[p["result"]] = w.web_table if _t == "web.extract_table" else UI_RESULTS.get(_t, True)
+                return _outs[0] if _outs and _outs[0] != "out" else None
+            monkeypatch.setattr(bdef, "func", stub)
+    yield w
+    engine.dispose()
+
+
+def run_template(w: World, slug: str, inputs: Dict[str, Any], secrets: Dict[str, str] = None):
+    path = next(p for p in TEMPLATES if p.stem == slug)
+    definition = json.loads(path.read_text(encoding="utf-8"))["definition"]
+    logs: List[Tuple[str, str]] = []
+    base_secrets = {s: "secret-" + s for s in ("telegram_bot", "yandex_oauth", "yandex_bot", "imap_password",
+                                               "smtp_password", "onec_password", "abs_db_password", "crm_token",
+                                               "scoring_db_password", "dwh_password", "yandex_s3_secret",
+                                               "portal_password", "api_token", "kontur_focus_key", "token_pin")}
+    base_secrets["api_token"] = "api-secret"
+    ctx = Context(log=lambda lvl, msg, node: logs.append((lvl, f"{node}: {msg}")), secrets={**base_secrets, **(secrets or {})},
+                  orchestrator=w, config={"ai": {
+                      "llm": {"name": "llm", "provider": "openai", "base_url": "http://llm.fake/v1", "model": "m",
+                              "is_default": True},
+                      "yandex": {"name": "yandex", "provider": "yandexgpt", "api_key": YA_KEY,
+                                 "folder_id": "b1gfolder"}}})
+    res = run_process(definition, inputs, ctx)
+    assert res.status == "success", f"{slug}: {res.error}\n" + "\n".join(m for _, m in logs[-15:])
+    return res, ctx, logs
+
+
+def sql(w: World, *statements: str, rows: Dict[str, List[tuple]] = None) -> None:
+    import sqlite3
+
+    con = sqlite3.connect(w.db_url.replace("sqlite:///", ""))
+    for s in statements:
+        con.execute(s)
+    for table, values in (rows or {}).items():
+        for v in values:
+            con.execute(f"INSERT INTO {table} VALUES ({','.join('?' * len(v))})", v)
+    con.commit()
+    con.close()
+
+
+# ================================================================ сценарии
+SCENARIOS: Dict[str, Callable[[World, Path], None]] = {}
+
+
+def scenario(slug: str):
+    def deco(fn):
+        SCENARIOS[slug] = fn
+        return fn
+    return deco
+
+
+# ---------------------------------------------------------------- банк
+@scenario("cbr_rates_daily")
+def _(w, d):
+    run_template(w, "cbr_rates_daily", {"журнал": str(d / "курсы.xlsx"), "чат": "1"})
+    assert read_xlsx(d / "курсы.xlsx", "Курсы")[0][1:] == [92.5, 100.1, 12.7]
+    assert "USD 92.5" in w.telegram[0]
+
+
+@scenario("key_rate_monitor")
+def _(w, d):
+    res, ctx, _ = run_template(w, "key_rate_monitor", {"чат": "0/0/1", "организация": "org"})
+    assert ctx.vars["изменилась"] and "21.0% → 19.0%" in w.messenger[0]
+    assert w.tracker[0]["queue"] == "ALM"
+    w.key_rates = [(TODAY - dt.timedelta(days=20), 19.0)]
+    w.messenger.clear()
+    run_template(w, "key_rate_monitor", {"чат": "0/0/1", "организация": "org"})
+    assert not w.messenger
+
+
+DOCS = [
+    {"Номер": "1", "Сумма": 1500.0, "Получатель": "ООО Ромашка", "ПолучательИНН": INN_OK, "ПолучательСчет": ACC_OK,
+     "Плательщик": "АО Банк", "НазначениеПлатежа": "Оплата по договору 1"},
+    {"Номер": "2", "Сумма": 250000.0, "Получатель": "ООО Ромашка", "ПолучательИНН": INN_OK, "ПолучательСчет": ACC_OK,
+     "Плательщик": "АО Банк", "НазначениеПлатежа": "Предоставление займа по договору 7"},
+    {"Номер": "3", "Сумма": 400000.0, "Получатель": "ООО Ромашка", "ПолучательИНН": INN_OK, "ПолучательСчет": ACC_OK,
+     "Плательщик": "АО Банк", "НазначениеПлатежа": "Оплата услуг"},
+    {"Номер": "4", "Сумма": 900000.0, "Получатель": "ИП Петров", "ПолучательИНН": INN_FL, "ПолучательСчет": ACC_OK2,
+     "Плательщик": "АО Банк", "НазначениеПлатежа": "Оплата оборудования"},
+]
+
+
+@scenario("statement_1c_registry")
+def _(w, d):
+    st = statement_1c(d / "kl_to_1c.txt", ACC_OK2, DOCS)
+    res, _, _ = run_template(w, "statement_1c_registry", {"файл_выписки": str(st), "отчёт": str(d / "р.xlsx")})
+    assert len(read_xlsx(d / "р.xlsx", "Операции")) == 5
+    assert res.outputs["обороты"][0]["Получатель"] == "ИП Петров"
+
+
+@scenario("payments_reconciliation")
+def _(w, d):
+    st = statement_1c(d / "kl_to_1c.txt", ACC_OK2, DOCS[:3])
+    w.onec_rows = [{"Number": "1", "СуммаДокумента": 1500.0}, {"Number": "2", "СуммаДокумента": 250001.0},
+                   {"Number": "9", "СуммаДокумента": 10.0}]
+    res, _, _ = run_template(w, "payments_reconciliation", {"выписка": str(st), "odata_1c": "http://1c-srv/odata",
+                                                             "отчёт": str(d / "с.xlsx"), "бухгалтер": "b@bank.ru"})
+    rec = res.outputs["сверка"]
+    assert [len(rec[k]) for k in ("matched", "mismatched", "only_left", "only_right")] == [1, 1, 1, 1]
+    assert w.sent and w.sent[0].get_payload()[1].get_filename() == "с.xlsx"
+
+
+@scenario("counterparty_egrul_check")
+def _(w, d):
+    f = write_xlsx(d / "к.xlsx", "Лист1", [{"ИНН": INN_OK}, {"ИНН": INN_OK2}, {"ИНН": INN_BAD}])
+    w.egrul = {INN_OK: [{"n": "ПАО СБЕРБАНК", "i": INN_OK, "o": "1027700132195", "g": "Греф Г.О."}]}
+    run_template(w, "counterparty_egrul_check", {"файл": str(f)})
+    rows = read_xlsx(f, "Проверка")
+    assert [r[4] for r in rows] == ["действует", "не найден в ЕГРЮЛ", "неверная контрольная сумма ИНН"]
+
+
+@scenario("aml_screening_115fz")
+def _(w, d):
+    sql(w, "CREATE TABLE clients (client_id INT, full_name TEXT, inn TEXT, active INT)",
+        rows={"clients": [(1, "Иванов Иван Иванович", INN_FL, 1), (2, "ООО Ромашка", INN_OK, 1)]})
+    lst = write_csv(d / "перечень.csv", [{"ФИО": "ИВАНОВ ИВАН ИВАНОВИЧ", "ИНН": ""}, {"ФИО": "Сидоров", "ИНН": "1"}])
+    res, _, _ = run_template(w, "aml_screening_115fz", {"перечень": str(lst), "организация": "org"})
+    assert len(res.outputs["совпадения"]) == 1 and len(w.queues["Комплаенс: совпадения"]) == 1
+    assert w.tracker[0]["queue"] == "AML"
+
+
+@scenario("passport_onboarding")
+def _(w, d):
+    w.inbox = [mail("паспорт клиента", "во вложении", attachments=(("скан.jpg", b"\xff\xd8\xff\xe0fakejpeg"),))]
+    import rpa_engine.blocks.email_ as email_blocks  # noqa: F401
+    defin = json.loads(next(p for p in TEMPLATES if p.stem == "passport_onboarding").read_text())["definition"]
+    mail_node = next(n for n in defin["nodes"] if n["id"] == "mail")
+    assert mail_node["params"]["attachments_dir"]
+    # каталог вложений в шаблоне — Windows-путь; на стенде подменяем его через входную переменную не выйдет,
+    # поэтому проверяем шаблон с перенаправленной папкой
+    defin_path = d / "passport.json"
+    mail_node["params"]["attachments_dir"] = str(d / "входящие")
+    defin_path.write_text(json.dumps(defin, ensure_ascii=False))
+    ctx = Context(secrets={"imap_password": "x", "crm_token": "t"}, orchestrator=w, config={"ai": {
+        "yandex": {"name": "yandex", "provider": "yandexgpt", "api_key": YA_KEY, "folder_id": "b1gfolder"}}})
+    res = run_process(defin, {"crm": "https://crm.bank.local"}, ctx)
+    assert res.status == "success", res.error
+    assert w.crm and w.crm[0]["surname"] == "Иванов" and w.crm[0]["series_number"] == "4509235857"
+
+
+@scenario("fns_decisions_queue")
+def _(w, d):
+    xml = ('<?xml version="1.0" encoding="utf-8"?><Файл><Документ><РешПриост НомРешПриост="123-45" '
+           f'ДатаРешПриост="25.11.2026"><СвНП><НПЮЛ ИННЮЛ="{INN_OK}"/></СвНП></РешПриост></Документ></Файл>')
+    w.inbox = [mail("Решение", "см. вложение", "fns@nalog.ru", (("RPO_1.xml", xml.encode()),))]
+    defin = json.loads(next(p for p in TEMPLATES if p.stem == "fns_decisions_queue").read_text())["definition"]
+    next(n for n in defin["nodes"] if n["id"] == "mail")["params"]["attachments_dir"] = str(d / "фнс")
+    res = run_process(defin, {}, Context(secrets={"imap_password": "x"}, orchestrator=w))
+    assert res.status == "success", res.error
+    item = w.queues["Решения ФНС"][0]
+    assert item["data"]["ИНН"] == INN_OK and item["data"]["номер"] == "123-45" and item["priority"] == 100
+
+
+@scenario("abs_citrix_payments")
+def _(w, d):
+    w.queue_add("Платежи в АБС", [{"data": {"счёт": ACC_OK, "бик": BIK, "сумма": 100.5, "назначение": "x"}},
+                                  {"data": {"счёт": ACC_OK, "бик": BIK, "сумма": 7.0, "назначение": "y"}}])
+    run_template(w, "abs_citrix_payments", {})
+    assert [s for _, s, _ in w.finished] == ["done", "done"]
+    assert "vision.click_text" in w.ui_calls
+
+
+@scenario("loan_applications_ai")
+def _(w, d):
+    sql(w, "CREATE TABLE applications (fio, inn, income, amount, term, phone, source)")
+    (d / "анкеты").mkdir()
+    make_pdf(d / "анкеты" / "заявка1.pdf", "Анкета заёмщика\nФИО: Иванов Иван Иванович\nИНН 500100732259")
+    run_template(w, "loan_applications_ai", {"папка": str(d / "анкеты"), "чат": "1"})
+    import sqlite3
+    rows = sqlite3.connect(w.db_url.replace("sqlite:///", "")).execute("SELECT fio, inn FROM applications").fetchall()
+    assert rows == [("Иванов Иван Иванович", INN_FL)]
+    assert (d / "анкеты" / "обработано" / "заявка1.pdf").exists()
+    assert "Обработано анкет: 1" in w.telegram[0]
+
+
+@scenario("client_requests_triage")
+def _(w, d):
+    w.inbox = [mail("Срочно", "Заблокируйте мою карту, я её потерял"), mail("Вопрос", "Какие часы работы?")]
+    run_template(w, "client_requests_triage", {"организация": "org"})
+    assert [t["queue"] for t in w.tracker] == ["CARDS", "SUPPORT"]
+    assert "CARDS-1" in w.sent[0]["Subject"] and w.sent[0]["To"] == "client@mail.ru"
+
+
+@scenario("overdue_notifications")
+def _(w, d):
+    sql(w, "CREATE TABLE v_overdue (contract, client_name, email, overdue_amount, overdue_days)",
+        rows={"v_overdue": [("К-1", "Петров П.П.", "p@mail.ru", 12500.5, 10), ("К-2", "Без почты", None, 1, 10),
+                            ("К-3", "Давно", "d@mail.ru", 1, 90)]})
+    run_template(w, "overdue_notifications", {"журнал": str(d / "журнал.xlsx")})
+    assert len(w.sent) == 1 and "двенадцать тысяч пятьсот" in w.sent[0].get_content().lower()
+    assert read_xlsx(d / "журнал.xlsx", "Отправлено")[0][1] == "К-1"
+
+
+@scenario("payroll_payments_file")
+def _(w, d):
+    f = write_xlsx(d / "реестр.xlsx", "Выплаты", [
+        {"Получатель": "Иванов", "ИНН": INN_FL, "Счёт": ACC_OK2, "БИК": BIK, "Сумма": 50000, "Назначение": "Зарплата"},
+        {"Получатель": "Петров", "ИНН": INN_FL, "Счёт": ACC_OK2, "БИК": BIK, "Сумма": 60000, "Назначение": "Зарплата"}])
+    run_template(w, "payroll_payments_file", {"реестр": str(f), "счёт_банка": ACC_OK, "папка": str(d), "чат": "c"})
+    parsed = banking.parse_1c_statement((d / "1c_to_kl.txt").read_bytes())
+    assert [doc["Сумма"] for doc in parsed["documents"]] == [50000.0, 60000.0]
+    assert w.disk and "110000" in w.messenger[0]
+
+
+@scenario("regulatory_report_s3")
+def _(w, d):
+    sql(w, "CREATE TABLE balances (branch, product, balance, dt)",
+        rows={"balances": [("Москва", "Вклады", 100.0, 2025), ("Москва", "Кредиты", 50.0, 2025)]})
+    run_template(w, "regulatory_report_s3", {"файл": str(d / "остатки.xlsx"), "чат": "c"},
+                 secrets={"yandex_s3_secret": "s3secret"})
+    assert w.s3 and w.s3[0].startswith("/bank-reports/daily/")
+    assert "X-Amz-Signature" in w.telegram[0]
+
+
+@scenario("supplier_invoices_ocr")
+def _(w, d):
+    (d / "сканы").mkdir()
+    (d / "сканы" / "счёт1.png").write_bytes(b"\x89PNGfake")
+    (d / "сканы" / "счёт2.png").write_bytes(b"\x89PNGfake2")
+    w.ocr_text = (f"Поставщик ООО Ромашка ИНН {INN_OK}\nБИК {BIK}\nСчёт на оплату № 15 от 20.11.2026\n"
+                  "Итого: 12 000,00\nВ том числе НДС 2 000,00")
+    run_template(w, "supplier_invoices_ocr", {"папка": str(d / "сканы"), "odata_1c": "http://1c-srv/odata"})
+    assert len(w.onec_created) == 2 and w.onec_created[0]["СуммаДокумента"] == 12000.0
+    w.onec_created.clear()
+    w.ocr_text = "Счёт на оплату без номера"
+    run_template(w, "supplier_invoices_ocr", {"папка": str(d / "сканы"), "odata_1c": "http://1c-srv/odata"})
+    assert not w.onec_created and len(w.queues["Проверка документов"]) == 2
+
+
+@scenario("requisites_bulk_check")
+def _(w, d):
+    f = write_xlsx(d / "получатели.xlsx", "Получатели", [
+        {"Получатель": "А", "ИНН": INN_OK, "Счёт": ACC_OK, "БИК": BIK, "Сумма": 1},
+        {"Получатель": "Б", "ИНН": INN_BAD, "Счёт": ACC_OK, "БИК": BIK, "Сумма": 2},
+        {"Получатель": "В", "ИНН": INN_OK2, "Счёт": ACC_BAD, "БИК": BIK, "Сумма": 3}])
+    res, _, _ = run_template(w, "requisites_bulk_check", {"реестр": str(f), "файл_ошибок": str(d / "ош.csv")})
+    assert [r[5] for r in read_xlsx(f, "Получатели")] == ["Статус", "ОК", "ошибка: ИНН", "ошибка: счёт/БИК"]
+    assert [e["Получатель"] for e in res.outputs["ошибки"]] == ["Б", "В"]
+    assert "ключ счёта" in (d / "ош.csv").read_text(encoding="utf-8-sig")
+
+
+@scenario("fx_revaluation")
+def _(w, d):
+    f = write_xlsx(d / "ост.xlsx", "Остатки", [
+        {"Счёт": "40702840...1", "Валюта": "USD", "Остаток": 1000, "Рублей_прошлая": 90000},
+        {"Счёт": "40702156...2", "Валюта": "CNY", "Остаток": 10000, "Рублей_прошлая": 127000},
+        {"Счёт": "40702810...3", "Валюта": "RUB", "Остаток": 5, "Рублей_прошлая": None}])
+    res, _, _ = run_template(w, "fx_revaluation", {"файл": str(f), "дата": "", "чат": "c"})
+    assert res.outputs["итого"] == 2500.0
+    assert read_xlsx(f, "Переоценка")[1][4] == 92500.0
+    assert "+2500.00" in w.telegram[0]
+
+
+@scenario("aml_statement_flags")
+def _(w, d):
+    st = statement_1c(d / "kl.txt", ACC_OK2, DOCS)
+    res, _, _ = run_template(w, "aml_statement_flags", {"выписка": str(st), "отчёт": str(d / "aml.xlsx"),
+                                                        "порог": 600000, "стоп_слова": "займ, вексель"})
+    reasons = {f["Номер"]: f["Причины"] for f in res.outputs["флаги"]}
+    # 1–3 — один получатель за день на 651 500 ₽ (дробление), 2 — «займ», 4 — крупная
+    assert set(reasons) == {"1", "2", "3", "4"}
+    assert "дробление" in reasons["1"] and "займ" in reasons["2"] and reasons["4"] == "крупная операция"
+    assert len(w.queues["Комплаенс: операции"]) == 4 and w.queues["Комплаенс: операции"][1]["reference"] == "2"
+
+
+@scenario("atm_cash_limits")
+def _(w, d):
+    f = write_csv(d / "atm.csv", [
+        {"Банкомат": "ATM-1", "Адрес": "Тверская, 1", "Остаток": 150000, "Минимум": 300000, "Максимум": 2000000},
+        {"Банкомат": "ATM-2", "Адрес": "Арбат, 5", "Остаток": 900000, "Минимум": 300000, "Максимум": 2000000}])
+    res, _, _ = run_template(w, "atm_cash_limits", {"выгрузка": str(f), "заявка_файл": str(d / "заявка.csv"),
+                                                    "чат": "c"})
+    assert [m["Банкомат"] for m in res.outputs["мало"]] == ["ATM-1"]
+    assert "1 850 000" in w.telegram[0] and "ATM-1" in (d / "заявка.csv").read_text(encoding="utf-8-sig")
+
+
+@scenario("deposit_interest_accrual")
+def _(w, d):
+    f = write_xlsx(d / "вклады.xlsx", "Вклады", [
+        {"Договор": "В-1", "Клиент": "Иванов", "Сумма": 1_000_000, "Ставка": 18, "Капитализация": "нет"},
+        {"Договор": "В-2", "Клиент": "Петрова", "Сумма": 500_000, "Ставка": 20, "Капитализация": "да"}])
+    res, _, logs = run_template(w, "deposit_interest_accrual", {"файл": str(f), "начало": "2026-11-01",
+                                                                "конец": "2026-11-30", "итог_абс": "23000"})
+    simple = round(1_000_000 * 0.18 * 30 / 365, 2)
+    assert read_xlsx(f, "Начисления")[1][5] == simple
+    assert res.outputs["итого"] > simple and abs(res.outputs["расхождение"]) > 1
+    assert any("Расхождение с АБС" in m for _, m in logs)
+
+
+@scenario("complaint_answers_yandexgpt")
+def _(w, d):
+    f = write_csv(d / "обр.csv", [{"Номер": "101", "Тема": "Комиссия", "Текст": "Почему списали комиссию?"},
+                                  {"Номер": "102", "Тема": "Карта", "Текст": "Не приходит карта"}])
+    res, _, _ = run_template(w, "complaint_answers_yandexgpt", {"обращения": str(f), "результат": str(d / "о.csv"),
+                                                               "подключение": ""})
+    assert [c["Черновик ответа"] for c in res.outputs["черновики"]] == ["Здравствуйте! Мы разберёмся. "
+                                                                       "Служба заботы о клиентах"] * 2
+
+
+@scenario("voice_requests_speechkit")
+def _(w, d):
+    (d / "ivr").mkdir()
+    (d / "ivr" / "звонок1.ogg").write_bytes(b"OggS-fake")
+    run_template(w, "voice_requests_speechkit", {"папка": str(d / "ivr"), "организация": "org"})
+    assert w.tracker[0]["queue"] == "CARDS" and "потерял" in w.tracker[0]["description"]
+    assert (d / "ivr" / "архив" / "звонок1.ogg").exists()
+
+
+@scenario("foreign_letters_translate")
+def _(w, d):
+    w.inbox = [mail("Payment request", "Please confirm the payment of USD 10,000", "ops@bank.cn")]
+    run_template(w, "foreign_letters_translate", {"операционист": "ved@bank.ru"})
+    body = w.sent[0].get_content()
+    assert "ПЕРЕВОД: Payment request" in body and "1. Главное" in body
+
+
+@scenario("rate_change_letters_word")
+def _(w, d):
+    f = write_xlsx(d / "кл.xlsx", "Клиенты", [{"Клиент": "Иванов И.И.", "Договор": "КД-7", "Ставка": 21.5,
+                                               "Платёж": 15300.25}])
+    run_template(w, "rate_change_letters_word", {"шаблон": str(d / "tpl" / "шаблон.docx"), "клиенты": str(f),
+                                                 "папка": str(d / "письма"), "дата": "01.01.2027"})
+    import docx
+    text = "\n".join(p.text for p in docx.Document(d / "письма" / "уведомление_КД-7.docx").paragraphs)
+    assert "Иванов И.И." in text and "21.5%" in text and "15300.25" in text and "Пятнадцать тысяч" in text
+
+
+@scenario("statement_daily_summary")
+def _(w, d):
+    docs = [dict(DOCS[0], ПолучательСчет=ACC_OK2, ПлательщикСчет=ACC_OK, Плательщик="ООО Клиент"), dict(DOCS[3], ПолучательСчет=ACC_OK)]
+    st = statement_1c(d / "kl.txt", ACC_OK2, docs)  # первый — входящий, второй — наш платёж
+    res, _, _ = run_template(w, "statement_daily_summary", {"выписка": str(st), "счёт": ACC_OK2, "чат": "c"})
+    assert res.outputs == {"поступило": 1500.0, "списано": 900000.0}
+    assert "900 000.00" in w.telegram[0] and "ИП Петров" in w.telegram[0]
+
+
+@scenario("approved_invoices_payments")
+def _(w, d):
+    good = {"номер": "1", "сумма": 1000, "получатель": "ООО Ромашка", "инн": INN_OK, "счёт": ACC_OK, "бик": BIK}
+    w.queue_add("Счета к оплате", [{"data": good}, {"data": dict(good, номер="2", инн=INN_BAD)},
+                                   {"data": dict(good, номер="3", сумма=50)}])
+    res, _, _ = run_template(w, "approved_invoices_payments", {"счёт_банка": ACC_OK2, "файл": str(d / "pp.txt")})
+    assert [s for _, s, _ in w.finished] == ["done", "failed", "done"] and w.finished[1][2]["business"]
+    assert len(banking.parse_1c_statement((d / "pp.txt").read_bytes())["documents"]) == 2
+
+
+# ---------------------------------------------------------------- общие и бэк-офис
+@scenario("calculator_macos")
+def _(w, d):
+    run_template(w, "calculator_macos", {})
+    assert "desktop.click" in w.ui_calls
+
+
+@scenario("web_portal_login")
+def _(w, d):
+    w.web_table = [{"Номер": 1, "Сумма": 10}, {"Номер": 2, "Сумма": 20}]
+    res, _, _ = run_template(w, "web_portal_login", {"портал": "https://p", "логин": "r", "файл": str(d / "в.xlsx")})
+    assert len(read_xlsx(d / "в.xlsx", "Данные")) == 3
+
+
+@scenario("inbox_folder_sorter")
+def _(w, d):
+    inc = d / "входящие"
+    inc.mkdir()
+    for name in ("акт.pdf", "реестр.xlsx", "скан.JPG", "письмо.docx", "архив.zip", "readme"):
+        (inc / name).write_text("x")
+    res, _, _ = run_template(w, "inbox_folder_sorter", {"входящие": str(inc), "разобрано": str(d / "разобрано")})
+    assert (d / "разобрано" / "Сканы" / "скан.JPG").exists() and (d / "разобрано" / "Прочее" / "readme").exists()
+    assert not list(inc.iterdir()) and len(res.outputs["журнал"]) == 6
+
+
+@scenario("branches_csv_consolidation")
+def _(w, d):
+    (d / "ф").mkdir()
+    write_csv(d / "ф" / "Москва.csv", [{"Продукт": "Вклады", "Сумма": "1 000,50"}, {"Продукт": "Кредиты", "Сумма": "200"}])
+    write_csv(d / "ф" / "Казань.csv", [{"Продукт": "Вклады", "Сумма": "300"}])
+    res, _, _ = run_template(w, "branches_csv_consolidation", {"папка": str(d / "ф"), "отчёт": str(d / "свод.xlsx")})
+    assert res.outputs["по_филиалам"][0] == {"Филиал": "Москва", "сумма": 1200.5, "количество": 2}
+    assert read_xlsx(d / "свод.xlsx", "Продукты")[1][:2] == ["Вклады", 1300.5]
+
+
+@scenario("excel_reconcile")
+def _(w, d):
+    a = write_xlsx(d / "a.xlsx", "Лист", [{"Номер": "1", "Сумма": 10}, {"Номер": "2", "Сумма": 20}, {"Номер": "3", "Сумма": 5}])
+    b = write_xlsx(d / "b.xlsx", "Лист", [{"Номер": "1", "Сумма": 10}, {"Номер": "2", "Сумма": 25}, {"Номер": "4", "Сумма": 1}])
+    res, _, _ = run_template(w, "excel_reconcile", {"файл_а": str(a), "файл_б": str(b), "ключ": "Номер",
+                                                    "поле_суммы": "Сумма", "результат": str(d / "итог.xlsx")})
+    assert read_xlsx(d / "итог.xlsx", "Расхождения")[1] == ["2", 20, 25, -5]
+    assert len(res.outputs["сверка"]["only_right"]) == 1
+
+
+@scenario("site_availability_monitor")
+def _(w, d):
+    res, _, _ = run_template(w, "site_availability_monitor", {
+        "сайты": "https://ok.example/health, https://down.example/, https://no-route.example/", "порог_мс": 5000,
+        "чат": "c"})
+    assert len(res.outputs["проблемы"]) == 2 and "Недоступно 2 из 3" in w.telegram[0]
+    assert "нет связи" in w.telegram[0]
+
+
+@scenario("rest_api_to_excel")
+def _(w, d):
+    res, _, _ = run_template(w, "rest_api_to_excel", {"api": "https://api.example/deals", "размер": 2,
+                                                      "файл": str(d / "api.xlsx")})
+    assert len(res.outputs["записи"]) == 5 and len(read_xlsx(d / "api.xlsx", "Данные")) == 6
+
+
+@scenario("email_attachments_archive")
+def _(w, d):
+    w.inbox = [mail("Акт", "акт", "buh@partner.ru", (("акт.pdf", b"%PDF-1"), ("счёт.xlsx", b"x"))),
+               mail("Без вложений", "текст", "a@b.ru")]
+    res, _, _ = run_template(w, "email_attachments_archive", {"архив": str(d / "архив")})
+    assert (d / "архив" / "buh@partner.ru" / "2026-11-28" / "акт.pdf").exists()
+    assert len(res.outputs["реестр"]) == 2
+
+
+@scenario("log_errors_digest")
+def _(w, d):
+    (d / "logs").mkdir()
+    (d / "logs" / "app.log").write_text(
+        "2026-11-28 01:00 INFO start\n2026-11-28 02:00 ERROR [db] ConnectionTimeout: no answer\n"
+        "2026-11-28 02:05 ERROR [db] ConnectionTimeout: no answer\n2026-11-28 03:00 FATAL OutOfMemory\n")
+    (d / "logs" / "api.log").write_text("ok\n")
+    res, _, _ = run_template(w, "log_errors_digest", {"папка": str(d / "logs"), "отчёт": str(d / "о.csv"), "чат": "c"})
+    assert res.outputs["по_типам"][0] == {"Тип": "ConnectionTimeout", "сумма": 2.0, "количество": 2}
+    assert "Ошибок за ночь: 3" in w.telegram[0]
+
+
+@scenario("xml_registry_to_excel")
+def _(w, d):
+    (d / "р.xml").write_text('<?xml version="1.0" encoding="utf-8"?><Реестр><Сотрудник Нпп="1"><ФИО>Иванов</ФИО>'
+                             '<Сумма>100.50</Сумма><Счёт><Номер>408</Номер></Счёт></Сотрудник><Сотрудник Нпп="2">'
+                             '<ФИО>Петров</ФИО><Сумма>200</Сумма><Счёт><Номер>409</Номер></Счёт></Сотрудник></Реестр>',
+                             encoding="utf-8")
+    res, _, _ = run_template(w, "xml_registry_to_excel", {"файл": str(d / "р.xml"), "путь": ".//Сотрудник",
+                                                          "отчёт": str(d / "р.xlsx")})
+    assert res.outputs["строки"][0] == {"Нпп": "1", "ФИО": "Иванов", "Сумма": "100.50", "Счёт.Номер": "408"}
+    assert len(read_xlsx(d / "р.xlsx", "Реестр")) == 3
+
+
+@scenario("contract_expiry_reminders")
+def _(w, d):
+    f = write_xlsx(d / "д.xlsx", "Договоры", [
+        {"Номер": "Д-1", "Контрагент": "ООО А", "Окончание": dt.datetime.combine(TODAY + dt.timedelta(days=10),
+                                                                                 dt.time()), "Ответственный": "a@co.ru"},
+        {"Номер": "Д-2", "Контрагент": "ООО Б", "Окончание": (TODAY + dt.timedelta(days=90)).strftime("%d.%m.%Y"),
+         "Ответственный": "b@co.ru"},
+        {"Номер": "Д-3", "Контрагент": "ООО В", "Окончание": (TODAY - dt.timedelta(days=3)).isoformat(),
+         "Ответственный": "c@co.ru"}])
+    res, _, _ = run_template(w, "contract_expiry_reminders", {"реестр": str(f), "за_дней": 30,
+                                                              "руководитель": "boss@co.ru"})
+    assert [m["To"] for m in w.sent] == ["a@co.ru", "boss@co.ru"]
+    assert "через 10 дн." in w.sent[0]["Subject"] and "Д-3" in w.sent[1].get_content()
+
+
+@scenario("pdf_invoices_regex")
+def _(w, d):
+    (d / "pdf").mkdir()
+    make_pdf(d / "pdf" / "с1.pdf", f"ООО Ромашка ИНН {INN_OK}\nСчёт на оплату № 15-А от 20.11.2026\nИтого: 12 345,67")
+    make_pdf(d / "pdf" / "с2.pdf", "Коммерческое предложение")
+    res, _, _ = run_template(w, "pdf_invoices_regex", {"папка": str(d / "pdf"), "отчёт": str(d / "с.xlsx")})
+    assert res.outputs["счета"] == [{"номер": "15-А", "дата": "20.11.2026", "инн": INN_OK, "сумма": 12345.67,
+                                     "файл": "с1.pdf"}]
+    assert res.outputs["не_распознано"] == [{"файл": "с2.pdf"}]
+
+
+@scenario("documents_ai_digest")
+def _(w, d):
+    (d / "docs").mkdir()
+    make_docx(d / "docs" / "записка.docx", ["Служебная записка", "Прошу согласовать закупку"])
+    make_docx(d / "docs" / "протокол.docx", ["Протокол совещания"])
+    run_template(w, "documents_ai_digest", {"папка": str(d / "docs"), "кому": "dir@co.ru"})
+    assert "Дайджест документов" in w.sent[0]["Subject"] and "■ записка.docx" in w.sent[0].get_content()
+
+
+# ---------------------------------------------------------------- 0.3
+@scenario("invoice_ocr_human_review")
+def _(w, d):
+    (d / "сканы").mkdir()
+    (d / "сканы" / "плохой.png").write_bytes(b"\x89PNGbad")
+    w.ocr_text = "Счёт на оплату без номера\nИтого: 500,00"
+    w.task_answers = [("Подтвердить", {"number": "77", "total": 512.5}, "")]
+    run_template(w, "invoice_ocr_human_review", {"папка": str(d / "сканы"), "odata_1c": "http://1c-srv/odata"})
+    task = w.tasks[0]
+    assert task["files"][0]["name"] == "плохой.png" and task["data"]["total"] == 500.0
+    assert "number" in task["description"] and task["form"][0]["required"]
+    assert w.onec_created == [{"НомерВходящегоДокумента": "77", "СуммаДокумента": 512.5, "Комментарий": "RPA: плохой.png"}]
+    w.task_answers = [("Не счёт — пропустить", {}, "реклама")]
+    w.onec_created.clear()
+    run_template(w, "invoice_ocr_human_review", {"папка": str(d / "сканы"), "odata_1c": "http://1c-srv/odata"})
+    assert not w.onec_created
+
+
+@scenario("large_payment_approval")
+def _(w, d):
+    f = write_xlsx(d / "реестр.xlsx", "Платежи", [
+        {"Получатель": "ООО А", "ИНН": INN_OK, "Счёт": ACC_OK, "БИК": BIK, "Сумма": 5_000_000, "Назначение": "Оборудование"},
+        {"Получатель": "ООО Б", "ИНН": INN_OK2, "Счёт": ACC_OK, "БИК": BIK, "Сумма": 2_000_000, "Назначение": "Аренда"},
+        {"Получатель": "ИП В", "ИНН": INN_FL, "Счёт": ACC_OK2, "БИК": BIK, "Сумма": 10_000, "Назначение": "Услуги"}])
+    w.task_answers = [("Согласовать", {}, ""), ("Отклонить", {}, "нет договора")]
+    res, _, _ = run_template(w, "large_payment_approval", {"реестр": str(f), "порог": 1_000_000, "счёт_банка": ACC_OK2,
+                                                           "файл": str(d / "pp.txt"), "файл_отклонённых": str(d / "откл.csv")})
+    assert [t["assignee_role"] for t in w.tasks] == ["admin", "admin"] and w.tasks[0]["priority"] == 10
+    assert [doc["Сумма"] for doc in banking.parse_1c_statement((d / "pp.txt").read_bytes())["documents"]] == [10000.0, 5000000.0]
+    assert res.outputs["отклонено"][0]["Причина"] == "нет договора"
+
+
+@scenario("counterparty_focus_webhook")
+def _(w, d):
+    w.focus = {INN_OK: {"inn": INN_OK, "UL": {"legalName": {"short": "ПАО СБЕРБАНК"}, "status": {"statusString": "Действующее"}}},
+               INN_OK2: {"inn": INN_OK2, "UL": {"legalName": {"short": "ООО ЗАКРЫВАЕТСЯ"},
+                                                "status": {"statusString": "В стадии ликвидации", "dissolving": True}}}}
+    cases = [(INN_OK, "одобрен"), (INN_OK2, "отказ"), (INN_FL, "не найден в ЕГРЮЛ"), (INN_BAD, "неверный ИНН")]
+    w.task_answers = [("Запретить", {"основание": "ликвидация"}, "")]
+    for inn, want in cases:
+        res, _, _ = run_template(w, "counterparty_focus_webhook", {"запрос": {"inn": inn}, "crm": "https://crm.bank.local"})
+        assert res.outputs == {"итог": want}, inn
+    assert [c["result"] for c in w.crm_checks] == [c[1] for c in cases]
+    assert "В стадии ликвидации" in w.tasks[0]["title"]
+
+
+@scenario("signed_reports_send")
+def _(w, d):
+    fake = d / "cryptcp"
+    fake.write_text(f"""#!{sys.executable}
+import os, sys
+a = sys.argv[1:]
+if a[0] == "-signf":
+    open(os.path.join(a[a.index("-dir") + 1], os.path.basename(a[-1]) + ".sgn"), "wb").write(b"SIG")
+print("[ErrorCode: 0x00000000]")
+""")
+    fake.chmod(0o755)
+    w.mp.setenv("RPA_CRYPTCP", str(fake))
+    (d / "отч").mkdir()
+    (d / "отч" / "f101.xml").write_text("<f101/>")
+    (d / "отч" / "f102.xml").write_text("<f102/>")
+    run_template(w, "signed_reports_send", {"папка": str(d / "отч"), "отпечаток": "ab" * 20, "кому": "cbr@cbr.ru"})
+    names = sorted(p.get_filename() for p in w.sent[0].iter_attachments())
+    assert names == ["f101.xml", "f101.xml.sgn", "f102.xml", "f102.xml.sgn"]
+
+
+# ================================================================ тесты
+def test_every_template_has_scenario():
+    missing = sorted({p.stem for p in TEMPLATES} - set(SCENARIOS))
+    assert not missing, f"Нет сценария прогона для шаблонов: {missing}"
+
+
+@pytest.mark.parametrize("slug", sorted(SCENARIOS))
+def test_template_runs(slug, world, tmp_path):
+    SCENARIOS[slug](world, tmp_path)

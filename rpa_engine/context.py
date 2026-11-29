@@ -72,9 +72,18 @@ class Context:
         self.resources: Dict[str, Any] = {}
         self._cleanups: List[Callable[[], None]] = []
         self.current_node: Optional[str] = None
+        self.current_label: str = ""
         self.cancel_event = threading.Event()
         # Состояние циклов: node_id -> данные итератора.
         self.loop_state: Dict[str, Any] = {}
+        # Отладка и пробный запуск (см. rpa_engine.debug и rpa_engine.sandbox).
+        self.debugger: Any = None
+        self.mocks: Dict[str, Dict[str, Any]] = {}
+        self.sandbox: Dict[str, Any] = {}
+        # Настройки процесса (definition["settings"]): self_healing и т.п.
+        self.settings: Dict[str, Any] = {}
+        # Исправления селекторов, найденные самовосстановлением: [{node, old, new, reason}]
+        self.selector_fixes: List[Dict[str, Any]] = []
 
     # ---------- логирование и артефакты ----------
     def log(self, message: Any, level: str = "info") -> None:
@@ -87,6 +96,26 @@ class Context:
                 text = text.replace(value, "***")
         return text
 
+    def mask_value(self, value: Any) -> Any:
+        """Скрывает значения секретов внутри строк, списков и словарей (для отладчика)."""
+        if isinstance(value, str):
+            return self.mask(value)
+        if isinstance(value, list):
+            return [self.mask_value(v) for v in value]
+        if isinstance(value, dict):
+            return {k: self.mask_value(v) for k, v in value.items()}
+        return value
+
+    def report_selector_fix(self, node: Optional[str], old: str, new: str, reason: str = "") -> None:
+        fix = {"node": node, "old": old, "new": new, "reason": reason}
+        self.selector_fixes.append(fix)
+        self.log(f"Селектор восстановлен: {old} → {new}" + (f" ({reason})" if reason else ""), "warning")
+        if self.orchestrator is not None and hasattr(self.orchestrator, "selector_fix"):
+            try:
+                self.orchestrator.selector_fix(fix)
+            except Exception as exc:  # предложение не должно ронять процесс
+                self.log(f"Предложение по селектору не отправлено: {exc}", "warning")
+
     def secret(self, name: str) -> str:
         """Значение секрета: из хранилища оркестратора, а при локальном
         запуске — из переменной окружения RPA_SECRET_<ИМЯ>."""
@@ -96,14 +125,22 @@ class Context:
         if env is not None:
             self.secrets[name] = env
             return env
+        if self.sandbox:  # пробный запуск: секреты не нужны, внешние системы не вызываются
+            return f"<секрет {name}>"
         raise SecretNotFound(f"Секрет «{name}» не найден в хранилище")
 
-    def ai_connection(self, name: str = "") -> Dict[str, Any]:
+    def ai_connection(self, name: str = "", provider: str = "") -> Dict[str, Any]:
         conns = self.config.get("ai") or {}
         if name:
             if name in conns:
                 return conns[name]
             raise KeyError(f"Подключение к модели ИИ «{name}» не настроено (раздел «Модели ИИ»)")
+        if provider:  # например, Yandex Vision: нужен именно ключ Yandex Cloud, а не модель по умолчанию
+            same = [c for c in conns.values() if c.get("provider") == provider]
+            found = next((c for c in same if c.get("is_default")), None) or next(iter(same), None)
+            if found:
+                return found
+            raise KeyError(f"Нет подключения с провайдером {provider} в разделе «Модели ИИ»")
         default = next((c for c in conns.values() if c.get("is_default")), None) or next(iter(conns.values()), None)
         if default:
             return default
@@ -144,9 +181,12 @@ class Context:
         expression = expression.strip()
         if not expression:
             return None
+        # Переменные кладём в globals, а не в locals: иначе списковые включения и генераторы
+        # ({{ [r for r in rows if r['Сумма'] > порог] }}) не видят переменные процесса.
         g = _expr_globals()
+        g.update(self.vars)
         g["secret"] = self.secret
-        return eval(compile(expression, "<выражение>", "eval"), g, dict(self.vars))
+        return eval(compile(expression, "<выражение>", "eval"), g)
 
     def render(self, value: Any) -> Any:
         """Подставляет {{ выражения }} в строку.

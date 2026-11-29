@@ -1,0 +1,223 @@
+{
+  "name": "Дайджест документов для руководителя (ИИ)",
+  "category": "Бэк-офис",
+  "description": "Берёт новые Word-документы (служебные записки, протоколы, договоры), ИИ пересказывает каждый в 3 пунктах, робот собирает дайджест и отправляет руководителю одним письмом.",
+  "minutes_saved": 30,
+  "tags": [
+    "ИИ",
+    "Word",
+    "почта"
+  ],
+  "requires": [
+    "Подключение в «Модели ИИ»"
+  ],
+  "definition": {
+    "variables": [
+      {
+        "name": "папка",
+        "default": "D:\\Документы\\на_подпись"
+      },
+      {
+        "name": "кому",
+        "default": "director@company.ru"
+      }
+    ],
+    "outputs": [
+      "пункты"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Документы",
+        "params": {
+          "folder": "{{ папка }}",
+          "pattern": "*.docx",
+          "result": "документы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Дайджест",
+        "params": {
+          "name": "пункты",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому документу",
+        "params": {
+          "collection": "документы",
+          "item": "док"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "txt",
+        "type": "docs.word_text",
+        "label": "Текст",
+        "params": {
+          "path": "{{ док }}",
+          "result": "текст"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "sum",
+        "type": "ai.summarize",
+        "label": "Пересказ",
+        "params": {
+          "text": "{{ текст }}",
+          "style": "3 коротких пункта",
+          "result": "кратко"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "add",
+        "type": "core.python",
+        "label": "В дайджест",
+        "params": {
+          "code": "пункты.append('■ ' + os.path.basename(док) + '\\n' + кратко)"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "if",
+        "type": "core.if",
+        "label": "Есть документы?",
+        "params": {
+          "condition": "пункты"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Руководителю",
+        "params": {
+          "host": "smtp.company.ru",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.ru",
+          "password": "smtp_password",
+          "sender": "robot@company.ru",
+          "to": "{{ кому }}",
+          "subject": "Дайджест документов за {{ today().strftime('%d.%m.%Y') }}: {{ len(пункты) }}",
+          "body": "{{ (chr(10) * 2).join(пункты) }}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e1",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e2",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "txt"
+      },
+      {
+        "id": "e4",
+        "source": "txt",
+        "sourceHandle": "out",
+        "target": "sum"
+      },
+      {
+        "id": "e5",
+        "source": "sum",
+        "sourceHandle": "out",
+        "target": "add"
+      },
+      {
+        "id": "e6",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "if"
+      },
+      {
+        "id": "e7",
+        "source": "if",
+        "sourceHandle": "true",
+        "target": "mail"
+      },
+      {
+        "id": "e8",
+        "source": "if",
+        "sourceHandle": "false",
+        "target": "end"
+      },
+      {
+        "id": "e9",
+        "source": "mail",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

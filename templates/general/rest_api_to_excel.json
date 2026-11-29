@@ -1,0 +1,194 @@
+{
+  "name": "Выгрузка из REST API в Excel (постранично)",
+  "category": "ИТ",
+  "description": "Забирает все записи из REST API с постраничной навигацией (page/limit), с токеном из хранилища секретов, и сохраняет в Excel. Шаблон для CRM, HR-систем, трекеров и маркетплейсов.",
+  "minutes_saved": 30,
+  "tags": [
+    "API",
+    "HTTP",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "api",
+        "default": "https://crm.example.com/api/v1/deals"
+      },
+      {
+        "name": "размер",
+        "default": 100
+      },
+      {
+        "name": "файл",
+        "default": "выгрузка_api.xlsx"
+      }
+    ],
+    "outputs": [
+      "записи"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.python",
+        "label": "Начальные значения",
+        "params": {
+          "code": "страница = 1\nзаписи = []\nещё = True"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.while",
+        "label": "Пока есть страницы",
+        "params": {
+          "condition": "ещё",
+          "max_iterations": 500
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "req",
+        "type": "http.request",
+        "label": "Страница",
+        "params": {
+          "url": "{{ api }}",
+          "headers": "{\"Authorization\": \"Bearer {{ secret('api_token') }}\"}",
+          "query": "{\"page\": {{ страница }}, \"limit\": {{ размер }}}",
+          "result": "ответ"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "acc",
+        "type": "core.python",
+        "label": "Накопить",
+        "params": {
+          "code": "пачка = ответ['json'].get('items') if isinstance(ответ['json'], dict) else ответ['json']\nзаписи.extend(пачка or [])\nещё = len(пачка or []) >= int(размер)\nстраница += 1"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Книга",
+        "params": {
+          "path": "{{ файл }}",
+          "book": "api",
+          "create": true
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "w",
+        "type": "excel.write_table",
+        "label": "Записи",
+        "params": {
+          "book": "api",
+          "sheet": "Данные",
+          "rows": "записи"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "save",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "api"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e1",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e2",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "req"
+      },
+      {
+        "id": "e3",
+        "source": "req",
+        "sourceHandle": "out",
+        "target": "acc"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "book"
+      },
+      {
+        "id": "e5",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "w"
+      },
+      {
+        "id": "e6",
+        "source": "w",
+        "sourceHandle": "out",
+        "target": "save"
+      },
+      {
+        "id": "e7",
+        "source": "save",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

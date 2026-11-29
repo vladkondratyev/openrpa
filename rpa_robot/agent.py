@@ -15,7 +15,7 @@ import httpx
 
 from rpa_engine import Context, run_process
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 log = logging.getLogger("rpa.robot")
 
 
@@ -134,6 +134,18 @@ class OrchestratorClient:
                      business: bool = False) -> None:
         self._ok(self.http.post(f"/api/agent/queue-items/{item_id}/finish",
                                 json={"status": status, "result": result, "error": error, "business": business}))
+
+    def task_create(self, task: Dict[str, Any]) -> int:
+        return self._ok(self.http.post("/api/agent/tasks", json=dict(task, job_id=self.job_id))).json()["id"]
+
+    def task_get(self, task_id: int) -> Dict[str, Any]:
+        return self._ok(self.http.get(f"/api/agent/tasks/{task_id}")).json()
+
+    def task_cancel(self, task_id: int) -> Dict[str, Any]:
+        return self._ok(self.http.post(f"/api/agent/tasks/{task_id}/cancel")).json()
+
+    def selector_fix(self, fix: Dict[str, Any]) -> None:
+        self._ok(self.http.post(f"/api/agent/jobs/{self.job_id}/selector-fixes", json=fix))
 
     def run_process(self, name: str, inputs: Dict[str, Any], wait: bool = False,
                     check_cancel: Any = None, timeout: float = 6 * 3600) -> Dict[str, Any]:

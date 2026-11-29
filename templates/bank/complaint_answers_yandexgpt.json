@@ -1,0 +1,197 @@
+{
+  "name": "Черновики ответов на обращения (YandexGPT)",
+  "category": "Банк",
+  "description": "Для каждого обращения из выгрузки CRM YandexGPT готовит вежливый черновик ответа в тоне банка, без обещаний и персональных данных. Черновики — в CSV для проверки сотрудником.",
+  "minutes_saved": 10,
+  "tags": [
+    "YandexGPT",
+    "ИИ",
+    "контакт-центр"
+  ],
+  "requires": [
+    "Подключение YandexGPT в «Модели ИИ»"
+  ],
+  "definition": {
+    "variables": [
+      {
+        "name": "обращения",
+        "default": "D:\\CRM\\обращения.csv"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\CRM\\черновики_ответов.csv"
+      },
+      {
+        "name": "подключение",
+        "default": ""
+      }
+    ],
+    "outputs": [
+      "черновики"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.read_csv",
+        "label": "Обращения",
+        "params": {
+          "path": "{{ обращения }}",
+          "result": "обращения"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Черновики",
+        "params": {
+          "name": "черновики",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "По каждому обращению",
+        "params": {
+          "collection": "обращения",
+          "item": "о"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "gpt",
+        "type": "yandex.gpt",
+        "label": "Черновик ответа",
+        "params": {
+          "connection": "{{ подключение }}",
+          "model": "yandexgpt/latest",
+          "temperature": 0.3,
+          "system": "Ты специалист поддержки банка. Отвечай вежливо и по делу, 3–6 предложений. Не обещай сроков и компенсаций, не запрашивай данные карты и коды из SMS. Подпись: «Служба заботы о клиентах».",
+          "prompt": "Обращение клиента №{{ о['Номер'] }} (тема: {{ о['Тема'] }}):\n{{ о['Текст'] }}",
+          "result": "ответ"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "add",
+        "type": "core.python",
+        "label": "Сохранить черновик",
+        "params": {
+          "code": "черновики.append({'Номер': о['Номер'], 'Тема': о['Тема'], 'Черновик ответа': ответ})"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "err",
+        "type": "core.python",
+        "label": "Ошибка модели",
+        "params": {
+          "code": "черновики.append({'Номер': о['Номер'], 'Тема': о['Тема'], 'Черновик ответа': 'ОШИБКА: ' + last_error})"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "out",
+        "type": "files.write_csv",
+        "label": "Черновики в CSV",
+        "params": {
+          "path": "{{ результат }}",
+          "rows": "черновики"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "csv"
+      },
+      {
+        "id": "e1",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e2",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "gpt"
+      },
+      {
+        "id": "e4",
+        "source": "gpt",
+        "sourceHandle": "out",
+        "target": "add"
+      },
+      {
+        "id": "e5",
+        "source": "gpt",
+        "sourceHandle": "error",
+        "target": "err"
+      },
+      {
+        "id": "e6",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "out"
+      },
+      {
+        "id": "e7",
+        "source": "out",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

@@ -122,6 +122,6 @@ def _ensure_loaded() -> None:
         return
     _loaded = True
     from .blocks import (  # noqa: F401
-        ai, bank, core, data, desktop, docs, email_, excel, files, http, notify, ocr_docs, orchestration, storage,
-        vision, web, yandex,
+        ai, bank, bank_ru, core, data, desktop, docs, email_, excel, files, http, human, notify, ocr_docs,
+        orchestration, storage, vision, web, yandex,
     )

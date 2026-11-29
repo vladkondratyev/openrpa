@@ -320,8 +320,12 @@ def _():
     f.chain("start", "act", "next")
     f.link("next", "new", "item")
     f.link("next", "end", "empty")
-    f.chain("new", "w1", "acc", "t1", "bik", "t2", "sum", "t3", "pur", "save", "w2", "shot", "done")
-    f.link("w2", "fail", "error")
+    f.link("new", "w1")
+    f.link("w1", "acc", "found")
+    f.chain("acc", "t1", "bik", "t2", "sum", "t3", "pur", "save", "w2")
+    f.link("w2", "shot", "found")
+    f.chain("shot", "done")
+    f.link("w2", "fail", "not_found")
     f.link("new", "fail", "error")
     f.link("w1", "fail", "not_found")
     f.link("fail", "esc")
@@ -337,6 +341,7 @@ def _():
 def _():
     f = Flow()
     f.node("ls", "files.list", "Новые анкеты", 1, 0, folder="{{ папка }}", pattern="*.pdf", result="анкеты")
+    f.node("arch", "files.create_folder", "Папка архива", 1, 1, path="{{ os.path.join(папка, 'обработано') }}")
     f.node("loop", "core.for_each", "По каждой анкете", 2, 0, collection="анкеты", item="анкета")
     f.node("txt", "docs.pdf_text", "Текст PDF", 2, 1, path="{{ анкета }}", result="текст")
     f.node("ai", "ai.extract", "Извлечь поля (ИИ)", 3, 1, text="{{ текст }}", files="",
@@ -348,13 +353,13 @@ def _():
            password="scoring_db_password",
            sql="INSERT INTO applications (fio, inn, income, amount, term, phone, source) "
                "VALUES (:фио, :инн, :доход, :сумма, :срок, :телефон, 'rpa')", params="{{ заявка }}")
-    f.node("mv", "files.move", "В архив", 6, 1, source="{{ анкета }}", target="{{ папка }}\\обработано")
+    f.node("mv", "files.move", "В архив", 6, 1, source="{{ анкета }}", target="{{ os.path.join(папка, 'обработано') }}")
     f.node("bad", "queue.add", "На проверку менеджеру", 4, 2, queue="Заявки: ручная проверка",
            data="{{ dict(заявка, файл=анкета) }}", reference="{{ анкета }}")
     f.node("note", "notify.telegram", "Сводка кредитному отделу", 3, 0, token="telegram_bot", chat_id="{{ чат }}",
            text="Обработано анкет: {{ len(анкеты) }}")
     end(f, 4, 0)
-    f.chain("start", "ls", "loop")
+    f.chain("start", "ls", "arch", "loop")
     f.link("loop", "txt", "body")
     f.chain("txt", "ai", "inn")
     f.link("inn", "db", "valid")
@@ -445,8 +450,8 @@ def _():
     f.node("if", "core.if", "Есть ошибки?", 4, 0, condition="ошибки")
     f.node("stop", "core.fail", "Остановить", 4, 1, message="Ошибки в реквизитах: {{ [о['Получатель'] for о in ошибки] }}")
     f.node("file", "bank.write_1c", "Файл платёжек", 5, 0, payments="платежи", account="{{ счёт_банка }}",
-           path="{{ папка }}\\1c_to_kl.txt")
-    f.node("disk", "yadisk.upload", "На Яндекс Диск", 6, 0, token="yandex_oauth", file="{{ папка }}\\1c_to_kl.txt",
+           path="{{ os.path.join(папка, '1c_to_kl.txt') }}")
+    f.node("disk", "yadisk.upload", "На Яндекс Диск", 6, 0, token="yandex_oauth", file="{{ os.path.join(папка, '1c_to_kl.txt') }}",
            path="disk:/Платежи/{{ today().isoformat() }}/")
     f.node("msg", "yandex.messenger", "Сообщить", 6, 1, token="yandex_bot", chat_id="{{ чат }}",
            text="Сформировано платёжек: {{ len(платежи) }} на сумму {{ sum(п['Сумма'] for п in платежи) }} руб.")
@@ -539,6 +544,900 @@ def _():
     f.link("shot", "close")
     return f.build([{"name": "портал", "default": "https://portal.example.com"},
                     {"name": "логин", "default": "robot"}, {"name": "файл", "default": "выгрузка.xlsx"}], ["строки"])
+
+# ================================================================ БАНК: дополнительные
+@template("bank", "requisites_bulk_check", "Проверка реквизитов получателей (ИНН, счёт, БИК)", "Банк",
+          "Проверяет реестр получателей из Excel до отправки платежей: контрольные суммы ИНН и ключ счёта по БИК. "
+          "Ставит статус в каждой строке, ошибки выгружает в отдельный CSV для операциониста.", 40,
+          ["реквизиты", "платежи", "Excel"])
+def _():
+    f = Flow()
+    f.node("book", "excel.open", "Реестр получателей", 1, 0, path="{{ реестр }}", book="реестр")
+    f.node("rows", "excel.read_table", "Строки", 2, 0, book="реестр", sheet="Получатели", result="получатели")
+    f.node("init", "core.set_variable", "Список ошибок", 3, 0, name="ошибки", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому получателю", 4, 0, collection="получатели", item="п", index="i")
+    f.node("inn", "bank.validate", "ИНН верный?", 4, 1, kind="inn", value="{{ п['ИНН'] }}")
+    f.node("acc", "bank.validate", "Счёт по БИК верный?", 5, 1, kind="account", value="{{ п['Счёт'] }}",
+           bik="{{ п['БИК'] }}")
+    f.node("ok", "excel.write_cell", "Статус «ОК»", 6, 1, book="реестр", sheet="Получатели", cell="F{{ i + 2 }}",
+           value="ОК")
+    f.node("bad_inn", "core.python", "Ошибка ИНН", 4, 2,
+           code="ошибки.append(dict(п, Ошибка='неверный ИНН'))\nстатус = 'ошибка: ИНН'")
+    f.node("bad_acc", "core.python", "Ошибка счёта", 5, 2,
+           code="ошибки.append(dict(п, Ошибка='ключ счёта не сходится с БИК'))\nстатус = 'ошибка: счёт/БИК'")
+    f.node("mark", "excel.write_cell", "Статус ошибки", 6, 2, book="реестр", sheet="Получатели",
+           cell="F{{ i + 2 }}", value="{{ статус }}")
+    f.node("head", "excel.write_cell", "Заголовок «Статус»", 1, 3, book="реестр", sheet="Получатели", cell="F1",
+           value="Статус")
+    f.node("save", "excel.save", "Сохранить реестр", 2, 3, book="реестр")
+    f.node("csv", "files.write_csv", "Ошибки в CSV", 3, 3, path="{{ файл_ошибок }}", rows="ошибки")
+    f.node("log", "core.log", "Итог", 4, 3,
+           message="Проверено {{ len(получатели) }}, ошибок {{ len(ошибки) }}")
+    end(f, 5, 3)
+    f.chain("start", "book", "rows", "init", "loop")
+    f.link("loop", "inn", "body")
+    f.link("inn", "acc", "valid")
+    f.link("acc", "ok", "valid")
+    f.link("inn", "bad_inn", "invalid")
+    f.link("acc", "bad_acc", "invalid")
+    f.link("bad_inn", "mark")
+    f.link("bad_acc", "mark")
+    f.link("loop", "head", "done")
+    f.chain("head", "save", "csv", "log", "end")
+    return f.build([{"name": "реестр", "default": "D:\\Платежи\\получатели.xlsx"},
+                    {"name": "файл_ошибок", "default": "D:\\Платежи\\ошибки_реквизитов.csv"}], ["ошибки"])
+
+
+@template("bank", "fx_revaluation", "Переоценка валютных остатков по курсу ЦБ", "Банк",
+          "Берёт валютные остатки по счетам из Excel, загружает курсы Банка России на дату, считает рублёвый "
+          "эквивалент и курсовую разницу к прошлой переоценке, пишет лист «Переоценка» и итог в Telegram.", 45,
+          ["ЦБ РФ", "валюта", "бухгалтерия", "Excel"])
+def _():
+    f = Flow()
+    f.node("rates", "bank.cbr_rates", "Курсы ЦБ", 1, 0, date="{{ дата }}", result="курсы")
+    f.node("book", "excel.open", "Остатки", 2, 0, path="{{ файл }}", book="остатки")
+    f.node("rows", "excel.read_table", "Счета", 3, 0, book="остатки", sheet="Остатки", result="счета")
+    f.node("calc", "core.python", "Переоценка", 4, 0,
+           code="переоценка = []\n"
+                "for с in счета:\n"
+                "    курс = курсы['rates'][с['Валюта']]['per_unit'] if с['Валюта'] != 'RUB' else 1.0\n"
+                "    руб = round(float(с['Остаток']) * курс, 2)\n"
+                "    было = float(с.get('Рублей_прошлая') or руб)\n"
+                "    переоценка.append({'Счёт': с['Счёт'], 'Валюта': с['Валюта'], 'Остаток': с['Остаток'],\n"
+                "                       'Курс': курс, 'Рублей': руб, 'Курсовая разница': round(руб - было, 2)})\n"
+                "итого = round(sum(п['Курсовая разница'] for п in переоценка), 2)")
+    f.node("w", "excel.write_table", "Лист «Переоценка»", 1, 1, book="остатки", sheet="Переоценка",
+           rows="переоценка")
+    f.node("save", "excel.save", "Сохранить", 2, 1, book="остатки")
+    f.node("tg", "notify.telegram", "Итог в Telegram", 3, 1, token="telegram_bot", chat_id="{{ чат }}",
+           text="Переоценка на {{ курсы['date'] }}: счетов {{ len(переоценка) }}, "
+                "курсовая разница {{ '%+.2f' % итого }} руб.")
+    end(f, 4, 1)
+    f.chain("start", "rates", "book", "rows", "calc", "w", "save", "tg", "end")
+    return f.build([{"name": "файл", "default": "D:\\Бухгалтерия\\валютные_остатки.xlsx"},
+                    {"name": "дата", "default": ""}, {"name": "чат", "default": "-1001234567890"}],
+                   ["итого", "переоценка"])
+
+
+@template("bank", "aml_statement_flags", "Выписка: операции с признаками для 115-ФЗ", "Банк",
+          "Разбирает выписку 1CClientBankExchange и отмечает операции, требующие внимания: крупные (от 600 тыс.), "
+          "дробление платежей одному получателю за день, «подозрительные» слова в назначении (заём, вексель, "
+          "наличные). Отчёт — Excel, каждая операция — в очередь комплаенса.", 120,
+          ["AML", "115-ФЗ", "выписка", "очереди"])
+def _():
+    f = Flow()
+    f.node("read", "bank.read_1c", "Выписка", 1, 0, path="{{ выписка }}", result="выписка")
+    f.node("rules", "core.python", "Правила контроля", 2, 0,
+           code="import collections\n"
+                "слова = [с.strip().lower() for с in стоп_слова.split(',') if с.strip()]\n"
+                "def сумма(д):\n"
+                "    return float(str(д.get('Сумма') or 0).replace(',', '.'))\n"
+                "по_дням = collections.defaultdict(float)\n"
+                "for д in выписка['documents']:\n"
+                "    по_дням[(д.get('Дата'), д.get('ПолучательИНН'))] += сумма(д)\n"
+                "флаги = []\n"
+                "for д in выписка['documents']:\n"
+                "    причины = []\n"
+                "    if сумма(д) >= порог:\n"
+                "        причины.append('крупная операция')\n"
+                "    if сумма(д) < порог <= по_дням[(д.get('Дата'), д.get('ПолучательИНН'))]:\n"
+                "        причины.append('дробление')\n"
+                "    назн = str(д.get('НазначениеПлатежа') or '').lower()\n"
+                "    причины += ['слово «%s» в назначении' % с for с in слова if с in назн]\n"
+                "    if причины:\n"
+                "        флаги.append({'Номер': д.get('Номер'), 'Дата': д.get('Дата'), 'Сумма': сумма(д),\n"
+                "                      'Получатель': д.get('Получатель'), 'ИНН': д.get('ПолучательИНН'),\n"
+                "                      'Назначение': д.get('НазначениеПлатежа'), 'Причины': '; '.join(причины)})")
+    f.node("if", "core.if", "Есть операции?", 3, 0, condition="флаги")
+    f.node("book", "excel.open", "Отчёт", 4, 0, path="{{ отчёт }}", book="aml", create=True)
+    f.node("w", "excel.write_table", "Операции", 5, 0, book="aml", sheet="Контроль", rows="флаги")
+    f.node("save", "excel.save", "Сохранить", 5, 1, book="aml")
+    f.node("q", "queue.add", "В очередь комплаенса", 4, 1, queue="Комплаенс: операции", data="{{ флаги }}",
+           many=True, reference="Номер", priority=5)
+    f.node("none", "core.log", "Чисто", 3, 1, message="Операций с признаками нет")
+    end(f, 3, 2)
+    f.chain("start", "read", "rules", "if")
+    f.link("if", "book", "true")
+    f.chain("book", "w", "save", "q", "end")
+    f.link("if", "none", "false")
+    f.link("none", "end")
+    return f.build([{"name": "выписка", "default": "D:\\Обмен\\kl_to_1c.txt"},
+                    {"name": "отчёт", "default": "D:\\AML\\контроль_выписки.xlsx"},
+                    {"name": "порог", "default": 600000},
+                    {"name": "стоп_слова", "default": "заём, займ, вексель, наличн, без НДС за услуги"}],
+                   ["флаги"])
+
+
+@template("bank", "atm_cash_limits", "Контроль остатков наличных в банкоматах", "Банк",
+          "Загружает выгрузку остатков по банкоматам (CSV из процессинга), находит устройства ниже минимального "
+          "лимита, формирует заявку на инкассацию и сообщает в чат кассового узла.", 30,
+          ["банкоматы", "инкассация", "CSV", "Telegram"])
+def _():
+    f = Flow()
+    f.node("csv", "files.read_csv", "Остатки по банкоматам", 1, 0, path="{{ выгрузка }}", result="банкоматы")
+    f.node("low", "table.filter", "Ниже лимита", 2, 0, rows="банкоматы",
+           condition="float(row['Остаток']) < float(row['Минимум'])", result="мало")
+    f.node("if", "core.if", "Нужна инкассация?", 3, 0, condition="мало")
+    f.node("req", "core.python", "Заявка на подкрепление", 4, 0,
+           code="заявка = [{'Банкомат': б['Банкомат'], 'Адрес': б['Адрес'], 'Остаток': б['Остаток'],\n"
+                "           'Загрузить': int(float(б['Максимум']) - float(б['Остаток']))} for б in мало]\n"
+                "всего = sum(з['Загрузить'] for з in заявка)")
+    f.node("out", "files.write_csv", "Заявка CSV", 5, 0, path="{{ заявка_файл }}", rows="заявка")
+    f.node("tg", "notify.telegram", "В чат кассового узла", 5, 1, token="telegram_bot", chat_id="{{ чат }}",
+           text="Нужна инкассация: {{ len(заявка) }} банкоматов, всего {{ '{:,}'.format(всего).replace(',', ' ') }} руб.\n"
+                "{{ chr(10).join(з['Банкомат'] + ' — ' + з['Адрес'] for з in заявка) }}",
+           file="{{ заявка_файл }}")
+    f.node("ok", "core.log", "Всё в норме", 3, 1, message="Все {{ len(банкоматы) }} банкоматов выше лимита")
+    end(f, 4, 2)
+    f.chain("start", "csv", "low", "if")
+    f.link("if", "req", "true")
+    f.chain("req", "out", "tg", "end")
+    f.link("if", "ok", "false")
+    f.link("ok", "end")
+    return f.build([{"name": "выгрузка", "default": "D:\\Процессинг\\atm_остатки.csv"},
+                    {"name": "заявка_файл", "default": "D:\\Процессинг\\заявка_инкассация.csv"},
+                    {"name": "чат", "default": "-1001234567890"}], ["мало"])
+
+
+@template("bank", "deposit_interest_accrual", "Начисление процентов по вкладам за месяц", "Банк",
+          "Считает проценты по вкладам за период из Excel-реестра (простые и с капитализацией, по фактическим "
+          "дням), формирует ведомость начислений и сверяет итог с суммой из АБС.", 60,
+          ["вклады", "проценты", "Excel", "сверка"])
+def _():
+    f = Flow()
+    f.node("book", "excel.open", "Реестр вкладов", 1, 0, path="{{ файл }}", book="вклады")
+    f.node("rows", "excel.read_table", "Вклады", 2, 0, book="вклады", sheet="Вклады", result="вклады")
+    f.node("calc", "core.python", "Расчёт процентов", 3, 0,
+           code="import calendar\n"
+                "с = datetime.date.fromisoformat(начало)\n"
+                "по = datetime.date.fromisoformat(конец)\n"
+                "дней = (по - с).days + 1\n"
+                "база = 366 if calendar.isleap(с.year) else 365\n"
+                "ведомость = []\n"
+                "for в in вклады:\n"
+                "    сумма, ставка = float(в['Сумма']), float(в['Ставка']) / 100\n"
+                "    if str(в.get('Капитализация')).lower() in ('да', 'true', '1'):\n"
+                "        проценты = сумма * ((1 + ставка / 12) ** (дней / (база / 12)) - 1)\n"
+                "    else:\n"
+                "        проценты = сумма * ставка * дней / база\n"
+                "    ведомость.append({'Договор': в['Договор'], 'Клиент': в['Клиент'], 'Сумма': сумма,\n"
+                "                      'Ставка, %': в['Ставка'], 'Дней': дней, 'Проценты': round(проценты, 2)})\n"
+                "итого = round(sum(в['Проценты'] for в in ведомость), 2)\n"
+                "расхождение = round(итого - float(итог_абс or итого), 2)")
+    f.node("w", "excel.write_table", "Ведомость", 4, 0, book="вклады", sheet="Начисления", rows="ведомость")
+    f.node("tot", "excel.append_row", "Итог", 5, 0, book="вклады", sheet="Начисления",
+           values="['ИТОГО', '', '', '', '', итого]")
+    f.node("save", "excel.save", "Сохранить", 5, 1, book="вклады")
+    f.node("if", "core.if", "Сходится с АБС?", 4, 1, condition="abs(расхождение) < 1")
+    f.node("ok", "core.log", "Сошлось", 3, 2, message="Начислено {{ итого }} руб., совпадает с АБС")
+    f.node("diff", "core.log", "Расхождение", 4, 2, level="warning",
+           message="Расхождение с АБС: {{ расхождение }} руб. (робот {{ итого }}, АБС {{ итог_абс }})")
+    end(f, 5, 2)
+    f.chain("start", "book", "rows", "calc", "w", "tot", "save", "if")
+    f.link("if", "ok", "true")
+    f.link("if", "diff", "false")
+    f.link("ok", "end")
+    f.link("diff", "end")
+    return f.build([{"name": "файл", "default": "D:\\Вклады\\реестр_вкладов.xlsx"},
+                    {"name": "начало", "default": "2026-11-01"}, {"name": "конец", "default": "2026-11-30"},
+                    {"name": "итог_абс", "default": ""}], ["итого", "расхождение"])
+
+
+@template("bank", "complaint_answers_yandexgpt", "Черновики ответов на обращения (YandexGPT)", "Банк",
+          "Для каждого обращения из выгрузки CRM YandexGPT готовит вежливый черновик ответа в тоне банка, "
+          "без обещаний и персональных данных. Черновики — в CSV для проверки сотрудником.", 10,
+          ["YandexGPT", "ИИ", "контакт-центр"], ["Подключение YandexGPT в «Модели ИИ»"])
+def _():
+    f = Flow()
+    f.node("csv", "files.read_csv", "Обращения", 1, 0, path="{{ обращения }}", result="обращения")
+    f.node("init", "core.set_variable", "Черновики", 2, 0, name="черновики", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому обращению", 3, 0, collection="обращения", item="о")
+    f.node("gpt", "yandex.gpt", "Черновик ответа", 3, 1, connection="{{ подключение }}", model="yandexgpt/latest",
+           temperature=0.3,
+           system="Ты специалист поддержки банка. Отвечай вежливо и по делу, 3–6 предложений. Не обещай сроков и "
+                  "компенсаций, не запрашивай данные карты и коды из SMS. Подпись: «Служба заботы о клиентах».",
+           prompt="Обращение клиента №{{ о['Номер'] }} (тема: {{ о['Тема'] }}):\n{{ о['Текст'] }}",
+           result="ответ")
+    f.node("add", "core.python", "Сохранить черновик", 4, 1,
+           code="черновики.append({'Номер': о['Номер'], 'Тема': о['Тема'], 'Черновик ответа': ответ})")
+    f.node("err", "core.python", "Ошибка модели", 4, 2,
+           code="черновики.append({'Номер': о['Номер'], 'Тема': о['Тема'], 'Черновик ответа': 'ОШИБКА: ' + last_error})")
+    f.node("out", "files.write_csv", "Черновики в CSV", 4, 0, path="{{ результат }}", rows="черновики")
+    end(f, 5, 0)
+    f.chain("start", "csv", "init", "loop")
+    f.link("loop", "gpt", "body")
+    f.link("gpt", "add")
+    f.link("gpt", "err", "error")
+    f.link("loop", "out", "done")
+    f.link("out", "end")
+    return f.build([{"name": "обращения", "default": "D:\\CRM\\обращения.csv"},
+                    {"name": "результат", "default": "D:\\CRM\\черновики_ответов.csv"},
+                    {"name": "подключение", "default": ""}], ["черновики"])
+
+
+@template("bank", "voice_requests_speechkit", "Голосовые обращения: SpeechKit → тема → Трекер", "Банк",
+          "Распознаёт голосовые сообщения клиентов (OGG из мессенджеров и IVR) через Yandex SpeechKit, "
+          "ИИ определяет тему, робот заводит задачу в Яндекс Трекере и переносит файл в архив.", 6,
+          ["SpeechKit", "Яндекс Трекер", "ИИ", "контакт-центр"], ["Подключение YandexGPT в «Модели ИИ»"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Голосовые", 1, 0, folder="{{ папка }}", pattern="*.ogg", result="записи")
+    f.node("arch", "files.create_folder", "Папка архива", 2, 0, path="{{ os.path.join(папка, 'архив') }}")
+    f.node("loop", "core.for_each", "По каждой записи", 3, 0, collection="записи", item="запись")
+    f.node("stt", "yandex.speech_to_text", "Распознать речь", 3, 1, file="{{ запись }}", lang="ru-RU",
+           format="oggopus", result="текст")
+    f.node("cls", "ai.classify", "Тема", 4, 1, text="{{ текст }}",
+           categories="блокировка карты\nоспаривание операции\nкредиты\nдругое", result="тема")
+    f.node("task", "yandex.tracker_issue", "Задача", 5, 1, token="yandex_oauth", org_id="{{ организация }}",
+           queue="{{ {'блокировка карты': 'CARDS', 'оспаривание операции': 'DISPUTE', 'кредиты': 'LOANS'}"
+                 ".get(тема, 'SUPPORT') }}",
+           summary="Голосовое обращение: {{ тема }}", description="Файл: {{ os.path.basename(запись) }}\n\n{{ текст }}",
+           result="задача")
+    f.node("mv", "files.move", "В архив", 6, 1, source="{{ запись }}", target="{{ os.path.join(папка, 'архив') }}")
+    end(f, 4, 0)
+    f.chain("start", "ls", "arch", "loop")
+    f.link("loop", "stt", "body")
+    f.chain("stt", "cls", "task", "mv")
+    f.link("loop", "end", "done")
+    return f.build([{"name": "папка", "default": "D:\\IVR\\голосовые"},
+                    {"name": "организация", "default": "bpf..."}], [])
+
+
+@template("bank", "foreign_letters_translate", "Письма иностранных банков: перевод и сводка", "Банк",
+          "Читает письма корреспондентов на английском и китайском, переводит Яндекс Переводчиком, ИИ делает "
+          "краткую сводку, операционист получает письмо с переводом и сводкой.", 15,
+          ["Яндекс Переводчик", "ИИ", "почта", "ВЭД"], ["Подключение YandexGPT в «Модели ИИ»"])
+def _():
+    f = Flow()
+    f.node("mail", "email.read", "Письма корреспондентов", 1, 0, host="imap.yandex.ru",
+           username="correspondents@bank.ru", password="imap_password", criteria="UNSEEN", limit=30, result="письма")
+    f.node("loop", "core.for_each", "По каждому письму", 2, 0, collection="письма", item="письмо")
+    f.node("tr", "yandex.translate", "Перевести", 2, 1, text="{{ письмо['subject'] }}\n\n{{ письмо['text'] }}",
+           target="ru", result="перевод")
+    f.node("sum", "ai.summarize", "Сводка", 3, 1, text="{{ перевод }}",
+           style="3 пункта: что просят, сроки, суммы и реквизиты", result="сводка")
+    f.node("send", "email.send", "Операционисту", 4, 1, host="smtp.yandex.ru", port=465, security="ssl",
+           username="correspondents@bank.ru", password="smtp_password", sender="correspondents@bank.ru",
+           to="{{ операционист }}", subject="[Перевод] {{ письмо['subject'] }}",
+           body="От: {{ письмо['from'] }}\n\nКратко:\n{{ сводка }}\n\nПеревод:\n{{ перевод }}")
+    end(f, 3, 0)
+    f.chain("start", "mail", "loop")
+    f.link("loop", "tr", "body")
+    f.chain("tr", "sum", "send")
+    f.link("loop", "end", "done")
+    return f.build([{"name": "операционист", "default": "ved@bank.ru"}], [])
+
+
+@template("bank", "rate_change_letters_word", "Уведомления об изменении ставки (Word)", "Банк",
+          "По списку клиентов из Excel формирует персональные уведомления об изменении процентной ставки в Word: "
+          "ФИО, договор, новая ставка и платёж прописью. Если шаблона нет — робот создаст образец.", 90,
+          ["Word", "кредиты", "документы"])
+def _():
+    f = Flow()
+    f.node("tpl", "files.exists", "Шаблон есть?", 1, 0, path="{{ шаблон }}")
+    f.node("mk", "core.python", "Создать образец шаблона", 1, 1,
+           code="import docx\n"
+                "д = docx.Document()\n"
+                "д.add_paragraph('Уважаемый(ая) {клиент}!')\n"
+                "д.add_paragraph('Сообщаем, что с {дата} ставка по договору № {договор} составит {ставка}% годовых.')\n"
+                "д.add_paragraph('Ежемесячный платёж: {платёж} руб. ({прописью}).')\n"
+                "д.add_paragraph('С уважением, Банк')\n"
+                "os.makedirs(os.path.dirname(os.path.abspath(шаблон)), exist_ok=True)\n"
+                "д.save(шаблон)")
+    f.node("book", "excel.open", "Клиенты", 2, 0, path="{{ клиенты }}", book="клиенты")
+    f.node("rows", "excel.read_table", "Строки", 3, 0, book="клиенты", sheet="Клиенты", result="список")
+    f.node("dir", "files.create_folder", "Папка писем", 4, 0, path="{{ папка }}")
+    f.node("loop", "core.for_each", "По каждому клиенту", 5, 0, collection="список", item="к")
+    f.node("words", "bank.amount_words", "Платёж прописью", 5, 1, amount="{{ к['Платёж'] }}", result="прописью")
+    f.node("doc", "docs.word_fill", "Уведомление", 6, 1, template="{{ шаблон }}",
+           output="{{ os.path.join(папка, 'уведомление_' + str(к['Договор']) + '.docx') }}",
+           values="{'клиент': к['Клиент'], 'договор': к['Договор'], 'ставка': к['Ставка'], "
+                  "'платёж': '%.2f' % float(к['Платёж']), 'прописью': прописью, 'дата': дата}")
+    f.node("log", "core.log", "Готово", 6, 0, message="Сформировано уведомлений: {{ len(список) }}")
+    end(f, 7, 0)
+    f.chain("start", "tpl")
+    f.link("tpl", "book", "true")
+    f.link("tpl", "mk", "false")
+    f.link("mk", "book")
+    f.chain("book", "rows", "dir", "loop")
+    f.link("loop", "words", "body")
+    f.link("words", "doc")
+    f.link("loop", "log", "done")
+    f.link("log", "end")
+    return f.build([{"name": "шаблон", "default": "D:\\Шаблоны\\уведомление_ставка.docx"},
+                    {"name": "клиенты", "default": "D:\\Кредиты\\изменение_ставки.xlsx"},
+                    {"name": "папка", "default": "D:\\Кредиты\\уведомления"},
+                    {"name": "дата", "default": "01.01.2027"}], [])
+
+
+@template("bank", "statement_daily_summary", "Сводка по выписке за день в Telegram", "Банк",
+          "Разбирает выписку 1С за день: поступления и списания, остаток, пять крупнейших операций. "
+          "Короткая сводка — финансовому директору в Telegram.", 15, ["выписка", "1С", "Telegram", "казначейство"])
+def _():
+    f = Flow()
+    f.node("read", "bank.read_1c", "Выписка", 1, 0, path="{{ выписка }}", result="выписка")
+    f.node("calc", "core.python", "Итоги", 2, 0,
+           code="def сумма(д):\n"
+                "    return float(str(д.get('Сумма') or 0).replace(',', '.'))\n"
+                "наш = счёт.strip()\n"
+                "приход = [д for д in выписка['documents'] if д.get('ПолучательСчет') == наш]\n"
+                "расход = [д for д in выписка['documents'] if д.get('ПлательщикСчет') == наш]\n"
+                "поступило, списано = sum(map(сумма, приход)), sum(map(сумма, расход))\n"
+                "крупные = sorted(выписка['documents'], key=сумма, reverse=True)[:5]")
+    f.node("txt", "text.template", "Текст сводки", 3, 0, result="сводка",
+           template="Выписка по счёту {{ счёт[-4:] }}:\n"
+                    "Поступило: {{ '{:,.2f}'.format(поступило).replace(',', ' ') }} ({{ len(приход) }} оп.)\n"
+                    "Списано: {{ '{:,.2f}'.format(списано).replace(',', ' ') }} ({{ len(расход) }} оп.)\n"
+                    "Крупнейшие:\n{{ chr(10).join('• %s — %s' % (д.get('Сумма'), (д.get('Получатель') if д in расход "
+                    "else д.get('Плательщик')) or '') for д in крупные) }}")
+    f.node("tg", "notify.telegram", "В Telegram", 4, 0, token="telegram_bot", chat_id="{{ чат }}", text="{{ сводка }}")
+    end(f, 5, 0)
+    f.chain("start", "read", "calc", "txt", "tg", "end")
+    return f.build([{"name": "выписка", "default": "D:\\Обмен\\kl_to_1c.txt"},
+                    {"name": "счёт", "default": "40702810900000000001"},
+                    {"name": "чат", "default": "-1001234567890"}], ["поступило", "списано"])
+
+
+@template("bank", "approved_invoices_payments", "Согласованные счета из очереди → платёжки", "Банк",
+          "Робот-исполнитель: забирает из очереди все согласованные счета, проверяет ИНН и счёт получателя, "
+          "собирает файл платёжных поручений 1С. Счета с ошибками помечаются бизнес-исключением.", 20,
+          ["очереди", "платежи", "1С"])
+def _():
+    f = Flow()
+    f.node("init", "core.set_variable", "Пачка платежей", 1, 0, name="платежи", value="{{ [] }}")
+    f.node("next", "queue.next", "Следующий счёт", 2, 0, queue="Счета к оплате", item="item")
+    f.node("chk", "core.python", "Проверка реквизитов", 3, 0,
+           code="from rpa_engine.banking import check_account, check_inn\n"
+                "с = item['data']\n"
+                "верно = check_inn(с['инн']) and check_account(с['счёт'], с['бик'])")
+    f.node("if", "core.if", "Реквизиты верны?", 4, 0, condition="верно")
+    f.node("add", "core.python", "В пачку", 5, 0,
+           code="платежи.append({'Сумма': с['сумма'], 'Получатель': с['получатель'], 'ПолучательИНН': с['инн'],\n"
+                "                'ПолучательСчет': с['счёт'], 'ПолучательБИК': с['бик'],\n"
+                "                'НазначениеПлатежа': 'Оплата по счёту № %s' % с['номер']})")
+    f.node("done", "queue.complete", "Принят в оплату", 6, 0, item="item")
+    f.node("bad", "queue.fail", "Ошибка реквизитов", 4, 1, item="item", business=True,
+           error="Неверный ИНН или счёт получателя {{ с['получатель'] }}")
+    f.node("any", "core.if", "Есть платежи?", 2, 1, condition="платежи")
+    f.node("file", "bank.write_1c", "Файл платёжек", 2, 2, payments="платежи", account="{{ счёт_банка }}",
+           path="{{ файл }}")
+    f.node("log", "core.log", "Итог", 3, 2, message="В файле платёжек: {{ len(платежи) }}")
+    end(f, 4, 2)
+    f.chain("start", "init", "next")
+    f.link("next", "chk", "item")
+    f.chain("chk", "if")
+    f.link("if", "add", "true")
+    f.chain("add", "done", "next")
+    f.link("if", "bad", "false")
+    f.link("bad", "next")
+    f.link("next", "any", "empty")
+    f.link("any", "file", "true")
+    f.link("any", "end", "false")
+    f.chain("file", "log", "end")
+    return f.build([{"name": "счёт_банка", "default": "40702810900000000001"},
+                    {"name": "файл", "default": "D:\\Платежи\\1c_to_kl.txt"}], ["платежи"])
+
+
+# ================================================================ БЭК-ОФИС
+@template("general", "inbox_folder_sorter", "Разбор папки «Входящие» по типам документов", "Бэк-офис",
+          "Раскладывает файлы из общей папки по подпапкам: PDF, Excel, Word, сканы, архивы — и ведёт журнал "
+          "перемещений в CSV. Удобно для сетевых папок отделений.", 20, ["файлы", "CSV"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Файлы во входящих", 1, 0, folder="{{ входящие }}", pattern="*", result="файлы")
+    f.node("init", "core.set_variable", "Журнал", 2, 0, name="журнал", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому файлу", 3, 0, collection="файлы", item="файл")
+    f.node("kind", "core.python", "Определить папку", 3, 1,
+           code="расш = os.path.splitext(файл)[1].lower()\n"
+                "папка = {'.pdf': 'PDF', '.xlsx': 'Excel', '.xls': 'Excel', '.csv': 'Excel', '.docx': 'Word',\n"
+                "         '.doc': 'Word', '.jpg': 'Сканы', '.jpeg': 'Сканы', '.png': 'Сканы', '.tif': 'Сканы',\n"
+                "         '.zip': 'Архивы', '.rar': 'Архивы', '.7z': 'Архивы'}.get(расш, 'Прочее')\n"
+                "куда = os.path.join(разобрано, папка)")
+    f.node("mk", "files.create_folder", "Создать папку", 4, 1, path="{{ куда }}")
+    f.node("mv", "files.move", "Переместить", 5, 1, source="{{ файл }}", target="{{ куда }}", overwrite=True)
+    f.node("log", "core.python", "В журнал", 6, 1,
+           code="журнал.append({'Файл': os.path.basename(файл), 'Папка': папка, 'Время': str(now())[:19]})")
+    f.node("csv", "files.write_csv", "Журнал CSV", 4, 0, path="{{ os.path.join(разобрано, 'журнал.csv') }}",
+           rows="журнал")
+    end(f, 5, 0)
+    f.chain("start", "ls", "init", "loop")
+    f.link("loop", "kind", "body")
+    f.chain("kind", "mk", "mv", "log")
+    f.link("loop", "csv", "done")
+    f.link("csv", "end")
+    return f.build([{"name": "входящие", "default": "\\\\fileserver\\Входящие"},
+                    {"name": "разобрано", "default": "\\\\fileserver\\Разобрано"}], ["журнал"])
+
+
+@template("general", "branches_csv_consolidation", "Сводный отчёт из CSV филиалов", "Бэк-офис",
+          "Собирает однотипные CSV-выгрузки филиалов из папки в одну таблицу, считает итоги по филиалам и "
+          "продуктам и сохраняет книгу Excel с тремя листами.", 60, ["CSV", "Excel", "отчётность"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Файлы филиалов", 1, 0, folder="{{ папка }}", pattern="*.csv", result="файлы")
+    f.node("init", "core.set_variable", "Все строки", 2, 0, name="все", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому файлу", 3, 0, collection="файлы", item="файл")
+    f.node("read", "files.read_csv", "Прочитать", 3, 1, path="{{ файл }}", result="строки")
+    f.node("add", "core.python", "Добавить с именем филиала", 4, 1,
+           code="филиал = os.path.splitext(os.path.basename(файл))[0]\n"
+                "все.extend(dict(с, Филиал=филиал, Сумма=float(str(с['Сумма']).replace(' ', '').replace(',', '.')))\n"
+                "           for с in строки)")
+    f.node("g1", "table.group_sum", "Итоги по филиалам", 4, 0, rows="все", by="Филиал", sum="Сумма",
+           result="по_филиалам")
+    f.node("g2", "table.group_sum", "Итоги по продуктам", 5, 0, rows="все", by="Продукт", sum="Сумма",
+           result="по_продуктам")
+    f.node("book", "excel.open", "Книга", 1, 2, path="{{ отчёт }}", book="свод", create=True)
+    f.node("w1", "excel.write_table", "Все строки", 2, 2, book="свод", sheet="Данные", rows="все")
+    f.node("w2", "excel.write_table", "По филиалам", 3, 2, book="свод", sheet="Филиалы", rows="по_филиалам")
+    f.node("w3", "excel.write_table", "По продуктам", 4, 2, book="свод", sheet="Продукты", rows="по_продуктам")
+    f.node("save", "excel.save", "Сохранить", 5, 2, book="свод")
+    end(f, 6, 2)
+    f.chain("start", "ls", "init", "loop")
+    f.link("loop", "read", "body")
+    f.link("read", "add")
+    f.link("loop", "g1", "done")
+    f.chain("g1", "g2", "book", "w1", "w2", "w3", "save", "end")
+    return f.build([{"name": "папка", "default": "D:\\Отчёты\\филиалы"},
+                    {"name": "отчёт", "default": "D:\\Отчёты\\свод.xlsx"}], ["по_филиалам"])
+
+
+@template("general", "excel_reconcile", "Сверка двух Excel-таблиц по ключу", "Бэк-офис",
+          "Универсальная сверка: две книги, ключевое поле и поле суммы. Результат — книга с листами «Расхождения», "
+          "«Только в А», «Только в Б» и сводка в журнале. Подходит для актов сверки, остатков, реестров.", 60,
+          ["сверка", "Excel"])
+def _():
+    f = Flow()
+    f.node("a", "excel.open", "Таблица А", 1, 0, path="{{ файл_а }}", book="a", values_only=True)
+    f.node("ra", "excel.read_table", "Строки А", 2, 0, book="a", result="строки_а")
+    f.node("b", "excel.open", "Таблица Б", 3, 0, path="{{ файл_б }}", book="b", values_only=True)
+    f.node("rb", "excel.read_table", "Строки Б", 4, 0, book="b", result="строки_б")
+    f.node("cmp", "table.compare", "Сверить", 5, 0, left="строки_а", right="строки_б", key="{{ ключ }}",
+           value="{{ поле_суммы }}", tolerance=0.01, result="сверка")
+    f.node("out", "excel.open", "Результат", 1, 1, path="{{ результат }}", book="итог", create=True)
+    f.node("w1", "excel.write_table", "Расхождения", 2, 1, book="итог", sheet="Расхождения",
+           rows="[{'Ключ': m['key'], 'А': m['left'].get(поле_суммы.split('|')[0]), "
+                "'Б': m['right'].get(поле_суммы.split('|')[-1]), 'Разница': m['difference']} "
+                "for m in сверка['mismatched']]")
+    f.node("w2", "excel.write_table", "Только в А", 3, 1, book="итог", sheet="Только в А", rows="сверка['only_left']")
+    f.node("w3", "excel.write_table", "Только в Б", 4, 1, book="итог", sheet="Только в Б", rows="сверка['only_right']")
+    f.node("save", "excel.save", "Сохранить", 5, 1, book="итог")
+    end(f, 6, 1)
+    f.chain("start", "a", "ra", "b", "rb", "cmp", "out", "w1", "w2", "w3", "save", "end")
+    return f.build([{"name": "файл_а", "default": "D:\\Сверка\\наши_данные.xlsx"},
+                    {"name": "файл_б", "default": "D:\\Сверка\\данные_контрагента.xlsx"},
+                    {"name": "ключ", "default": "Номер"}, {"name": "поле_суммы", "default": "Сумма"},
+                    {"name": "результат", "default": "D:\\Сверка\\результат.xlsx"}], ["сверка"])
+
+
+@template("general", "site_availability_monitor", "Мониторинг доступности сайтов и API", "ИТ",
+          "Раз в несколько минут опрашивает список адресов (интернет-банк, API партнёров, СМЭВ-шлюз), "
+          "замеряет время ответа и сообщает в Telegram только о недоступных.", 30, ["мониторинг", "HTTP", "Telegram"])
+def _():
+    f = Flow()
+    f.node("init", "core.python", "Список адресов", 1, 0,
+           code="адреса = [a.strip() for a in сайты.split(',') if a.strip()]\nпроблемы = []")
+    f.node("loop", "core.for_each", "По каждому адресу", 2, 0, collection="адреса", item="адрес")
+    f.node("t0", "core.python", "Засечь время", 2, 1, code="старт = now()")
+    f.node("req", "http.request", "Запрос", 3, 1, url="{{ адрес }}", timeout=15, fail_on_error=False,
+           result="ответ")
+    f.node("chk", "core.python", "Проверить ответ", 4, 1,
+           code="мс = int((now() - старт).total_seconds() * 1000)\n"
+                "if ответ['status'] >= 400 or мс > порог_мс:\n"
+                "    проблемы.append('%s — код %s, %d мс' % (адрес, ответ['status'], мс))")
+    f.node("down", "core.python", "Нет связи", 3, 2, code="проблемы.append('%s — нет связи: %s' % (адрес, last_error))")
+    f.node("if", "core.if", "Есть проблемы?", 3, 0, condition="проблемы")
+    f.node("tg", "notify.telegram", "Тревога", 4, 0, token="telegram_bot", chat_id="{{ чат }}",
+           text="⚠️ Недоступно {{ len(проблемы) }} из {{ len(адреса) }}:\n{{ chr(10).join(проблемы) }}")
+    f.node("ok", "core.log", "Всё доступно", 4, 2, message="Все {{ len(адреса) }} адресов отвечают")
+    end(f, 5, 0)
+    f.chain("start", "init", "loop")
+    f.link("loop", "t0", "body")
+    f.chain("t0", "req", "chk")
+    f.link("req", "down", "error")
+    f.link("loop", "if", "done")
+    f.link("if", "tg", "true")
+    f.link("if", "ok", "false")
+    f.link("tg", "end")
+    f.link("ok", "end")
+    return f.build([{"name": "сайты", "default": "https://online.bank.ru/health, https://api.partner.ru/ping"},
+                    {"name": "порог_мс", "default": 5000}, {"name": "чат", "default": "-1001234567890"}],
+                   ["проблемы"])
+
+
+@template("general", "rest_api_to_excel", "Выгрузка из REST API в Excel (постранично)", "ИТ",
+          "Забирает все записи из REST API с постраничной навигацией (page/limit), с токеном из хранилища "
+          "секретов, и сохраняет в Excel. Шаблон для CRM, HR-систем, трекеров и маркетплейсов.", 30,
+          ["API", "HTTP", "Excel"])
+def _():
+    f = Flow()
+    f.node("init", "core.python", "Начальные значения", 1, 0, code="страница = 1\nзаписи = []\nещё = True")
+    f.node("loop", "core.while", "Пока есть страницы", 2, 0, condition="ещё", max_iterations=500)
+    f.node("req", "http.request", "Страница", 2, 1, url="{{ api }}",
+           headers="{\"Authorization\": \"Bearer {{ secret('api_token') }}\"}",
+           query="{\"page\": {{ страница }}, \"limit\": {{ размер }}}", result="ответ")
+    f.node("acc", "core.python", "Накопить", 3, 1,
+           code="пачка = ответ['json'].get('items') if isinstance(ответ['json'], dict) else ответ['json']\n"
+                "записи.extend(пачка or [])\n"
+                "ещё = len(пачка or []) >= int(размер)\n"
+                "страница += 1")
+    f.node("book", "excel.open", "Книга", 3, 0, path="{{ файл }}", book="api", create=True)
+    f.node("w", "excel.write_table", "Записи", 4, 0, book="api", sheet="Данные", rows="записи")
+    f.node("save", "excel.save", "Сохранить", 5, 0, book="api")
+    end(f, 6, 0)
+    f.chain("start", "init", "loop")
+    f.link("loop", "req", "body")
+    f.link("req", "acc")
+    f.link("loop", "book", "done")
+    f.chain("book", "w", "save", "end")
+    return f.build([{"name": "api", "default": "https://crm.example.com/api/v1/deals"},
+                    {"name": "размер", "default": 100}, {"name": "файл", "default": "выгрузка_api.xlsx"}], ["записи"])
+
+
+@template("general", "email_attachments_archive", "Архив вложений из почты по отправителям", "Бэк-офис",
+          "Забирает вложения из ящика (счета, акты, реестры), раскладывает по папкам «Отправитель/Дата» и "
+          "ведёт реестр в CSV — чтобы ничего не терялось в почте.", 30, ["почта", "файлы", "CSV"])
+def _():
+    f = Flow()
+    f.node("mail", "email.read", "Новые письма", 1, 0, host="imap.yandex.ru", username="docs@company.ru",
+           password="imap_password", criteria="UNSEEN", limit=100,
+           attachments_dir="{{ os.path.join(архив, '_входящие') }}", result="письма")
+    f.node("init", "core.set_variable", "Реестр", 2, 0, name="реестр", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому письму", 3, 0, collection="письма", item="письмо")
+    f.node("sort", "core.python", "Разложить вложения", 3, 1,
+           code="import shutil\n"
+                "отправитель = re.sub(r'[^\\w.@-]+', '_', письмо['from'] or 'неизвестно')\n"
+                "дата = (письмо.get('date') or str(today()))[:10]\n"
+                "папка = os.path.join(архив, отправитель, дата)\n"
+                "os.makedirs(папка, exist_ok=True)\n"
+                "for вл in письмо['attachments']:\n"
+                "    путь = os.path.join(папка, вл['name'])\n"
+                "    shutil.move(вл['path'], путь)\n"
+                "    реестр.append({'Дата': дата, 'Отправитель': письмо['from'], 'Тема': письмо['subject'],\n"
+                "                   'Файл': вл['name'], 'Путь': путь})")
+    f.node("csv", "files.write_csv", "Реестр CSV", 4, 0, path="{{ os.path.join(архив, 'реестр.csv') }}",
+           rows="реестр")
+    end(f, 5, 0)
+    f.chain("start", "mail", "init", "loop")
+    f.link("loop", "sort", "body")
+    f.link("loop", "csv", "done")
+    f.link("csv", "end")
+    return f.build([{"name": "архив", "default": "D:\\Архив почты"}], ["реестр"])
+
+
+@template("general", "log_errors_digest", "Сводка ошибок из логов приложений", "ИТ",
+          "Просматривает лог-файлы за ночь, находит строки ERROR/FATAL, группирует по типу ошибки и присылает "
+          "дежурному топ проблем. Полный список — в CSV.", 20, ["логи", "мониторинг", "Telegram"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Лог-файлы", 1, 0, folder="{{ папка }}", pattern="*.log", result="логи")
+    f.node("init", "core.set_variable", "Ошибки", 2, 0, name="ошибки", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому логу", 3, 0, collection="логи", item="лог")
+    f.node("read", "files.read_text", "Прочитать", 3, 1, path="{{ лог }}", result="текст")
+    f.node("rx", "text.regex", "Строки с ошибками", 4, 1, text="{{ текст }}", mode="all", ignore_case=False,
+           pattern=r"(?m)^[^\n]*?\b(?:ERROR|FATAL)\b\s*(?:\[[^\]\n]*\]\s*)?([\w.]+)",
+           result="найдено")
+    f.node("add", "core.python", "Собрать", 5, 1,
+           code="ошибки.extend({'Лог': os.path.basename(лог), 'Тип': тип, 'Раз': 1} for тип in найдено)")
+    f.node("grp", "table.group_sum", "По типам", 4, 0, rows="ошибки", by="Тип", sum="Раз", result="по_типам")
+    f.node("csv", "files.write_csv", "CSV", 5, 0, path="{{ отчёт }}", rows="по_типам")
+    f.node("if", "core.if", "Есть ошибки?", 6, 0, condition="ошибки")
+    f.node("tg", "notify.telegram", "Дежурному", 6, 1, token="telegram_bot", chat_id="{{ чат }}",
+           text="Ошибок за ночь: {{ len(ошибки) }}\n{{ chr(10).join('%s — %d' % (г['Тип'], г['количество']) "
+                "for г in по_типам[:10]) }}")
+    end(f, 7, 0)
+    f.chain("start", "ls", "init", "loop")
+    f.link("loop", "read", "body")
+    f.chain("read", "rx", "add")
+    f.link("loop", "grp", "done")
+    f.chain("grp", "csv", "if")
+    f.link("if", "tg", "true")
+    f.link("if", "end", "false")
+    f.link("tg", "end")
+    return f.build([{"name": "папка", "default": "/var/log/app"}, {"name": "отчёт", "default": "ошибки.csv"},
+                    {"name": "чат", "default": "-1001234567890"}], ["по_типам"])
+
+
+@template("general", "xml_registry_to_excel", "XML-реестр → Excel", "Бэк-офис",
+          "Преобразует XML-реестр (зарплатный проект, реестр платежей, выгрузка из госсистем) в таблицу Excel: "
+          "каждая запись — строка, атрибуты и вложенные поля — столбцы.", 20, ["XML", "Excel"])
+def _():
+    f = Flow()
+    f.node("xml", "data.parse_xml", "Разобрать XML", 1, 0, source="{{ файл }}", xpath="{{ путь }}", result="записи")
+    f.node("flat", "core.python", "В плоскую таблицу", 2, 0,
+           code="def плоско(d, префикс=''):\n"
+                "    out = {}\n"
+                "    for k, v in (d.items() if isinstance(d, dict) else [('значение', d)]):\n"
+                "        ключ = (префикс + '.' if префикс else '') + str(k).lstrip('@')\n"
+                "        if isinstance(v, dict):\n"
+                "            out.update(плоско(v, ключ))\n"
+                "        elif isinstance(v, list):\n"
+                "            out[ключ] = '; '.join(json.dumps(x, ensure_ascii=False) if isinstance(x, dict) else str(x) for x in v)\n"
+                "        else:\n"
+                "            out[ключ] = v\n"
+                "    return out\n"
+                "строки = [плоско(з) for з in записи]")
+    f.node("book", "excel.open", "Книга", 3, 0, path="{{ отчёт }}", book="xml", create=True)
+    f.node("w", "excel.write_table", "Таблица", 4, 0, book="xml", sheet="Реестр", rows="строки")
+    f.node("save", "excel.save", "Сохранить", 5, 0, book="xml")
+    end(f, 6, 0)
+    f.chain("start", "xml", "flat", "book", "w", "save", "end")
+    return f.build([{"name": "файл", "default": "D:\\Реестры\\реестр.xml"},
+                    {"name": "путь", "default": ".//Сотрудник"},
+                    {"name": "отчёт", "default": "D:\\Реестры\\реестр.xlsx"}], ["строки"])
+
+
+@template("general", "contract_expiry_reminders", "Напоминания об окончании договоров", "Бэк-офис",
+          "Ежедневно смотрит реестр договоров в Excel и за N дней до окончания пишет ответственному: "
+          "договор, контрагент, дата окончания. Просроченные — отдельным списком руководителю.", 30,
+          ["договоры", "почта", "Excel"])
+def _():
+    f = Flow()
+    f.node("book", "excel.open", "Реестр договоров", 1, 0, path="{{ реестр }}", book="договоры", values_only=True)
+    f.node("rows", "excel.read_table", "Договоры", 2, 0, book="договоры", result="договоры")
+    f.node("calc", "core.python", "Сроки", 3, 0,
+           code="def дата(v):\n"
+                "    if isinstance(v, datetime.datetime):\n"
+                "        return v.date()\n"
+                "    if isinstance(v, datetime.date):\n"
+                "        return v\n"
+                "    return datetime.datetime.strptime(str(v)[:10], '%d.%m.%Y' if '.' in str(v) else '%Y-%m-%d').date()\n"
+                "for д in договоры:\n"
+                "    д['осталось'] = (дата(д['Окончание']) - today()).days\n"
+                "скоро = [д for д in договоры if 0 <= д['осталось'] <= int(за_дней)]\n"
+                "просрочены = [д for д in договоры if д['осталось'] < 0]")
+    f.node("loop", "core.for_each", "Каждому ответственному", 4, 0, collection="скоро", item="д")
+    f.node("mail", "email.send", "Напоминание", 4, 1, host="smtp.company.ru", port=587, security="starttls",
+           username="robot@company.ru", password="smtp_password", sender="robot@company.ru",
+           to="{{ д['Ответственный'] }}", subject="Договор {{ д['Номер'] }} заканчивается через {{ д['осталось'] }} дн.",
+           body="Договор {{ д['Номер'] }} с {{ д['Контрагент'] }} заканчивается {{ д['Окончание'] }}.\n"
+                "Продлите его или подготовьте закрывающие документы.")
+    f.node("if", "core.if", "Есть просроченные?", 5, 0, condition="просрочены")
+    f.node("boss", "email.send", "Руководителю", 5, 1, host="smtp.company.ru", port=587, security="starttls",
+           username="robot@company.ru", password="smtp_password", sender="robot@company.ru", to="{{ руководитель }}",
+           subject="Просроченные договоры: {{ len(просрочены) }}",
+           body="{{ chr(10).join('%s — %s, истёк %s' % (д['Номер'], д['Контрагент'], д['Окончание']) for д in просрочены) }}")
+    end(f, 6, 0)
+    f.chain("start", "book", "rows", "calc", "loop")
+    f.link("loop", "mail", "body")
+    f.link("loop", "if", "done")
+    f.link("if", "boss", "true")
+    f.link("if", "end", "false")
+    f.link("boss", "end")
+    return f.build([{"name": "реестр", "default": "D:\\Договоры\\реестр.xlsx"}, {"name": "за_дней", "default": 30},
+                    {"name": "руководитель", "default": "head@company.ru"}], ["скоро", "просрочены"])
+
+
+@template("general", "pdf_invoices_regex", "Реквизиты из PDF-счетов без ИИ", "Бэк-офис",
+          "Извлекает из текстовых PDF-счетов номер, дату, ИНН и сумму регулярными выражениями — быстро, "
+          "бесплатно и без внешних сервисов. Нераспознанные файлы попадают в отдельный список.", 5,
+          ["PDF", "счета", "Excel"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "PDF-счета", 1, 0, folder="{{ папка }}", pattern="*.pdf", result="файлы")
+    f.node("init", "core.python", "Таблицы", 2, 0, code="счета = []\nне_распознано = []")
+    f.node("loop", "core.for_each", "По каждому файлу", 3, 0, collection="файлы", item="файл")
+    f.node("txt", "docs.pdf_text", "Текст", 3, 1, path="{{ файл }}", result="текст")
+    f.node("rx", "text.regex", "Реквизиты", 4, 1, text="{{ текст }}", mode="dict",
+           pattern=r"^(?=(?:.*?ИНН\s*(?P<инн>\d{10,12}))?)"
+                   r".*?Сч[её]т\D{0,20}№\s*(?P<номер>[\w\-/]+)\s+от\s+(?P<дата>[\d.]+)"
+                   r".*?(?:Итого|Всего к оплате)\D{0,5}(?P<сумма>\d[\d\s]*[.,]\d{2})",
+           result="рекв")
+    f.node("add", "core.python", "Записать", 5, 1,
+           code="if рекв:\n"
+                "    рекв['сумма'] = float(рекв['сумма'].replace(' ', '').replace(',', '.'))\n"
+                "    счета.append(dict(рекв, файл=os.path.basename(файл)))\n"
+                "else:\n"
+                "    не_распознано.append({'файл': os.path.basename(файл)})")
+    f.node("book", "excel.open", "Книга", 4, 0, path="{{ отчёт }}", book="счета", create=True)
+    f.node("w1", "excel.write_table", "Счета", 5, 0, book="счета", sheet="Счета", rows="счета")
+    f.node("w2", "excel.write_table", "Не распознано", 6, 0, book="счета", sheet="Не распознано",
+           rows="не_распознано")
+    f.node("save", "excel.save", "Сохранить", 7, 0, book="счета")
+    end(f, 8, 0)
+    f.chain("start", "ls", "init", "loop")
+    f.link("loop", "txt", "body")
+    f.chain("txt", "rx", "add")
+    f.link("loop", "book", "done")
+    f.chain("book", "w1", "w2", "save", "end")
+    return f.build([{"name": "папка", "default": "D:\\Счета\\pdf"}, {"name": "отчёт", "default": "D:\\Счета\\реестр.xlsx"}],
+                   ["счета", "не_распознано"])
+
+
+@template("general", "documents_ai_digest", "Дайджест документов для руководителя (ИИ)", "Бэк-офис",
+          "Берёт новые Word-документы (служебные записки, протоколы, договоры), ИИ пересказывает каждый в "
+          "3 пунктах, робот собирает дайджест и отправляет руководителю одним письмом.", 30,
+          ["ИИ", "Word", "почта"], ["Подключение в «Модели ИИ»"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Документы", 1, 0, folder="{{ папка }}", pattern="*.docx", result="документы")
+    f.node("init", "core.set_variable", "Дайджест", 2, 0, name="пункты", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому документу", 3, 0, collection="документы", item="док")
+    f.node("txt", "docs.word_text", "Текст", 3, 1, path="{{ док }}", result="текст")
+    f.node("sum", "ai.summarize", "Пересказ", 4, 1, text="{{ текст }}", style="3 коротких пункта", result="кратко")
+    f.node("add", "core.python", "В дайджест", 5, 1,
+           code="пункты.append('■ ' + os.path.basename(док) + '\\n' + кратко)")
+    f.node("if", "core.if", "Есть документы?", 4, 0, condition="пункты")
+    f.node("mail", "email.send", "Руководителю", 5, 0, host="smtp.company.ru", port=587, security="starttls",
+           username="robot@company.ru", password="smtp_password", sender="robot@company.ru", to="{{ кому }}",
+           subject="Дайджест документов за {{ today().strftime('%d.%m.%Y') }}: {{ len(пункты) }}",
+           body="{{ (chr(10) * 2).join(пункты) }}")
+    end(f, 6, 0)
+    f.chain("start", "ls", "init", "loop")
+    f.link("loop", "txt", "body")
+    f.chain("txt", "sum", "add")
+    f.link("loop", "if", "done")
+    f.link("if", "mail", "true")
+    f.link("if", "end", "false")
+    f.link("mail", "end")
+    return f.build([{"name": "папка", "default": "D:\\Документы\\на_подпись"},
+                    {"name": "кому", "default": "director@company.ru"}], ["пункты"])
+
+
+# ================================================================ 0.3: люди в контуре, триггеры, ЭП
+@template("bank", "invoice_ocr_human_review", "Счета: OCR → проверка сотрудником → 1С", "Банк",
+          "Распознаёт счета из папки. Если всё распознано и проверки сошлись — сразу документ в 1С. Если нет — "
+          "задача сотруднику: скан рядом с формой, распознанные поля уже подставлены, сотрудник правит и "
+          "подтверждает, робот продолжает с исправленными данными.", 10,
+          ["OCR", "задачи", "1С", "человек в контуре"], ["Tesseract или Yandex Vision"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Сканы счетов", 1, 0, folder="{{ папка }}", pattern="*.*", result="сканы")
+    f.node("loop", "core.for_each", "По каждому", 2, 0, collection="сканы", item="скан")
+    f.node("ocr", "ocr.extract", "Распознать счёт", 2, 1, file="{{ скан }}", template="invoice", engine="tesseract",
+           result="счёт")
+    f.node("auto", "core.set_variable", "Данные без правок", 3, 1, name="данные", value="{{ счёт['fields'] }}")
+    f.node("task", "human.task", "Проверка сотрудником", 2, 2, title="Проверьте счёт {{ os.path.basename(скан) }}",
+           description="Не распознано: {{ ', '.join(счёт['missing']) or '—' }}. Ошибки проверки: "
+                       "{{ ', '.join(счёт['errors'].values()) or '—' }}",
+           fields="number: Номер счёта *\ndate: Дата [date]\nsupplier_inn: ИНН поставщика *\n"
+                  "total: Сумма к оплате [number] *\nvat: НДС [number]",
+           values="счёт['fields']", files="{{ скан }}", decisions="Подтвердить\nНе счёт — пропустить",
+           timeout=480, result="проверка")
+    f.node("fixed", "core.set_variable", "Исправленные данные", 3, 2, name="данные", value="{{ проверка['values'] }}")
+    f.node("one", "onec.create", "Документ в 1С", 4, 1, base_url="{{ odata_1c }}", username="robot",
+           password="onec_password", entity="Document_СчетНаОплатуПоставщика",
+           data="{{ {'НомерВходящегоДокумента': данные['number'], 'СуммаДокумента': данные['total'], "
+                "'Комментарий': 'RPA: ' + os.path.basename(скан)} }}")
+    f.node("skip", "core.log", "Пропущен", 3, 3, message="Сотрудник пропустил {{ скан }}: {{ проверка.get('comment') }}")
+    end(f, 3, 0)
+    f.chain("start", "ls", "loop")
+    f.link("loop", "ocr", "body")
+    f.link("ocr", "auto", "ok")
+    f.link("auto", "one")
+    f.link("ocr", "task", "review")
+    f.link("task", "fixed", "done")
+    f.link("fixed", "one")
+    f.link("task", "skip", "rejected")
+    f.link("loop", "end", "done")
+    return f.build([{"name": "папка", "default": "D:\\Сканы\\счета"},
+                    {"name": "odata_1c", "default": "http://1c-srv/buh/odata/standard.odata"}], [])
+
+
+@template("bank", "large_payment_approval", "Согласование крупных платежей", "Банк",
+          "Платежи из реестра выше порога уходят на согласование руководителю в раздел «Задачи» (с комментарием). "
+          "Согласованные и мелкие попадают в файл платёжек 1С, отклонённые — в отдельный список.", 30,
+          ["платежи", "согласование", "задачи", "1С"])
+def _():
+    f = Flow()
+    f.node("book", "excel.open", "Реестр", 1, 0, path="{{ реестр }}", book="реестр")
+    f.node("rows", "excel.read_table", "Платежи", 2, 0, book="реестр", sheet="Платежи", result="платежи")
+    f.node("split", "core.python", "Разделить по порогу", 3, 0,
+           code="крупные = [п for п in платежи if float(п['Сумма']) >= float(порог)]\n"
+                "в_оплату = [п for п in платежи if float(п['Сумма']) < float(порог)]\nотклонено = []")
+    f.node("loop", "core.for_each", "Каждый крупный", 4, 0, collection="крупные", item="п")
+    f.node("ask", "human.task", "Согласовать", 4, 1, title="Согласовать платёж {{ п['Получатель'] }} на {{ п['Сумма'] }} ₽",
+           description="Назначение: {{ п['Назначение'] }}", fields="комментарий: Комментарий [textarea]",
+           decisions="Согласовать\nОтклонить", role="admin", priority=10, timeout=240, result="решение")
+    f.node("ok", "core.python", "В оплату", 5, 1, code="в_оплату.append(п)")
+    f.node("no", "core.python", "Отклонён", 5, 2,
+           code="отклонено.append(dict(п, Причина=решение.get('comment') or решение.get('status') or 'отклонён'))")
+    f.node("file", "bank.write_1c", "Файл платёжек", 5, 0, account="{{ счёт_банка }}", path="{{ файл }}",
+           payments="[{'Сумма': п['Сумма'], 'Получатель': п['Получатель'], 'ПолучательИНН': п['ИНН'], "
+                    "'ПолучательСчет': п['Счёт'], 'ПолучательБИК': п['БИК'], 'НазначениеПлатежа': п['Назначение']} "
+                    "for п in в_оплату]")
+    f.node("csv", "files.write_csv", "Отклонённые", 6, 0, path="{{ файл_отклонённых }}", rows="отклонено")
+    end(f, 7, 0)
+    f.chain("start", "book", "rows", "split", "loop")
+    f.link("loop", "ask", "body")
+    f.link("ask", "ok", "done")
+    f.link("ask", "no", "rejected")
+    f.link("ask", "no", "timeout")
+    f.link("loop", "file", "done")
+    f.chain("file", "csv", "end")
+    return f.build([{"name": "реестр", "default": "D:\\Платежи\\реестр.xlsx"}, {"name": "порог", "default": 1000000},
+                    {"name": "счёт_банка", "default": "40702810900000000001"},
+                    {"name": "файл", "default": "D:\\Платежи\\1c_to_kl.txt"},
+                    {"name": "файл_отклонённых", "default": "D:\\Платежи\\отклонено.csv"}], ["отклонено"])
+
+
+@template("bank", "counterparty_focus_webhook", "Проверка контрагента в Контур.Фокусе (вебхук из CRM)", "Банк",
+          "Запускается вебхуком из CRM при заведении контрагента: проверяет ИНН, запрашивает карточку в "
+          "Контур.Фокусе и, если компания ликвидируется или не найдена, ставит задачу комплаенс-офицеру. "
+          "Итог возвращается в CRM.", 15, ["KYC", "Контур.Фокус", "вебхук", "задачи"], ["Ключ API Контур.Фокуса"])
+def _():
+    f = Flow()
+    f.node("inn", "bank.validate", "ИНН корректен?", 1, 0, kind="inn", value="{{ запрос['inn'] }}")
+    f.node("focus", "kontur.focus", "Карточка в Фокусе", 2, 0, inn="{{ запрос['inn'] }}", result="фокус")
+    f.node("if", "core.if", "Действующая?", 3, 0, condition="фокус['active']")
+    f.node("ok", "core.set_variable", "Одобрено", 4, 0, name="итог", value="одобрен")
+    f.node("task", "human.task", "Комплаенс", 3, 1, title="Контрагент {{ фокус['name'] }} — статус {{ фокус['status'] }}",
+           description="ИНН {{ запрос['inn'] }}. Решите, можно ли работать с контрагентом.",
+           fields="основание: Основание решения [textarea] *", decisions="Разрешить\nЗапретить", role="operator",
+           result="решение")
+    f.node("allow", "core.set_variable", "Разрешено вручную", 4, 1, name="итог", value="одобрен комплаенсом")
+    f.node("deny", "core.set_variable", "Запрещено", 4, 2, name="итог", value="отказ")
+    f.node("nf", "core.set_variable", "Не найден", 2, 1, name="итог", value="не найден в ЕГРЮЛ")
+    f.node("bad", "core.set_variable", "Неверный ИНН", 1, 1, name="итог", value="неверный ИНН")
+    f.node("crm", "http.request", "Ответ в CRM", 5, 0, method="POST", url="{{ crm }}/api/counterparties/check",
+           headers="{\"Authorization\": \"Bearer {{ secret('crm_token') }}\"}", body_type="json",
+           body="{{ {'inn': запрос['inn'], 'result': итог} }}", result="ответ")
+    end(f, 6, 0)
+    f.chain("start", "inn")
+    f.link("inn", "focus", "valid")
+    f.link("inn", "bad", "invalid")
+    f.link("focus", "if", "found")
+    f.link("focus", "nf", "not_found")
+    f.link("if", "ok", "true")
+    f.link("if", "task", "false")
+    f.link("task", "allow", "done")
+    f.link("task", "deny", "rejected")
+    for n in ("ok", "allow", "deny", "nf", "bad"):
+        f.link(n, "crm")
+    f.link("crm", "end")
+    return f.build([{"name": "запрос", "default": {"inn": "7707083893"}},
+                    {"name": "crm", "default": "https://crm.bank.local"}], ["итог"])
+
+
+@template("bank", "signed_reports_send", "Подписать отчётность (КриптоПро) и отправить", "Банк",
+          "Подписывает файлы отчётности открепленной ЭП ГОСТ Р 34.10-2012 сертификатом ответственного, "
+          "проверяет подписи и отправляет файлы вместе с .sgn письмом в регулятор или контрагенту.", 20,
+          ["КриптоПро", "ЭП", "отчётность", "почта"], ["КриптоПро CSP на роботе"])
+def _():
+    f = Flow()
+    f.node("ls", "files.list", "Файлы отчётности", 1, 0, folder="{{ папка }}", pattern="*.xml", result="файлы")
+    f.node("init", "core.set_variable", "Вложения", 2, 0, name="вложения", value="{{ [] }}")
+    f.node("loop", "core.for_each", "По каждому файлу", 3, 0, collection="файлы", item="файл")
+    f.node("sign", "crypto.sign", "Подписать", 3, 1, file="{{ файл }}", thumbprint="{{ отпечаток }}", pin="token_pin",
+           detached=True, result="подпись")
+    f.node("check", "crypto.verify", "Проверить подпись", 4, 1, file="{{ файл }}", signature="{{ подпись }}")
+    f.node("add", "core.python", "В письмо", 5, 1, code="вложения += [файл, подпись]")
+    f.node("bad", "core.fail", "Подпись неверна", 4, 2, message="Подпись {{ подпись }} не прошла проверку")
+    f.node("mail", "email.send", "Отправить", 4, 0, host="smtp.bank.local", port=587, security="starttls",
+           username="reports@bank.ru", password="smtp_password", sender="reports@bank.ru", to="{{ кому }}",
+           subject="Отчётность за {{ today().strftime('%d.%m.%Y') }}",
+           body="Направляем файлы отчётности с электронной подписью ({{ len(файлы) }} шт.).",
+           attachments="{{ вложения }}")
+    end(f, 5, 0)
+    f.chain("start", "ls", "init", "loop")
+    f.link("loop", "sign", "body")
+    f.link("sign", "check")
+    f.link("check", "add", "valid")
+    f.link("check", "bad", "invalid")
+    f.link("loop", "mail", "done")
+    f.link("mail", "end")
+    return f.build([{"name": "папка", "default": "D:\\Отчётность\\к_отправке"},
+                    {"name": "отпечаток", "default": "0000000000000000000000000000000000000000"},
+                    {"name": "кому", "default": "reports@regulator.ru"}], [])
 
 
 def main() -> int:

@@ -109,7 +109,7 @@
         "params": {
           "payments": "платежи",
           "account": "{{ счёт_банка }}",
-          "path": "{{ папка }}\\1c_to_kl.txt"
+          "path": "{{ os.path.join(папка, '1c_to_kl.txt') }}"
         },
         "position": {
           "x": 1690,
@@ -122,7 +122,7 @@
         "label": "На Яндекс Диск",
         "params": {
           "token": "yandex_oauth",
-          "file": "{{ папка }}\\1c_to_kl.txt",
+          "file": "{{ os.path.join(папка, '1c_to_kl.txt') }}",
           "path": "disk:/Платежи/{{ today().isoformat() }}/"
         },
         "position": {

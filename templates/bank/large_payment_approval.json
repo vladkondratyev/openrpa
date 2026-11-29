@@ -1,0 +1,251 @@
+{
+  "name": "Согласование крупных платежей",
+  "category": "Банк",
+  "description": "Платежи из реестра выше порога уходят на согласование руководителю в раздел «Задачи» (с комментарием). Согласованные и мелкие попадают в файл платёжек 1С, отклонённые — в отдельный список.",
+  "minutes_saved": 30,
+  "tags": [
+    "платежи",
+    "согласование",
+    "задачи",
+    "1С"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр",
+        "default": "D:\\Платежи\\реестр.xlsx"
+      },
+      {
+        "name": "порог",
+        "default": 1000000
+      },
+      {
+        "name": "счёт_банка",
+        "default": "40702810900000000001"
+      },
+      {
+        "name": "файл",
+        "default": "D:\\Платежи\\1c_to_kl.txt"
+      },
+      {
+        "name": "файл_отклонённых",
+        "default": "D:\\Платежи\\отклонено.csv"
+      }
+    ],
+    "outputs": [
+      "отклонено"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "book",
+        "type": "excel.open",
+        "label": "Реестр",
+        "params": {
+          "path": "{{ реестр }}",
+          "book": "реестр"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "rows",
+        "type": "excel.read_table",
+        "label": "Платежи",
+        "params": {
+          "book": "реестр",
+          "sheet": "Платежи",
+          "result": "платежи"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "split",
+        "type": "core.python",
+        "label": "Разделить по порогу",
+        "params": {
+          "code": "крупные = [п for п in платежи if float(п['Сумма']) >= float(порог)]\nв_оплату = [п for п in платежи if float(п['Сумма']) < float(порог)]\nотклонено = []"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый крупный",
+        "params": {
+          "collection": "крупные",
+          "item": "п"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "ask",
+        "type": "human.task",
+        "label": "Согласовать",
+        "params": {
+          "title": "Согласовать платёж {{ п['Получатель'] }} на {{ п['Сумма'] }} ₽",
+          "description": "Назначение: {{ п['Назначение'] }}",
+          "fields": "комментарий: Комментарий [textarea]",
+          "decisions": "Согласовать\nОтклонить",
+          "role": "admin",
+          "priority": 10,
+          "timeout": 240,
+          "result": "решение"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "ok",
+        "type": "core.python",
+        "label": "В оплату",
+        "params": {
+          "code": "в_оплату.append(п)"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "no",
+        "type": "core.python",
+        "label": "Отклонён",
+        "params": {
+          "code": "отклонено.append(dict(п, Причина=решение.get('comment') or решение.get('status') or 'отклонён'))"
+        },
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      },
+      {
+        "id": "file",
+        "type": "bank.write_1c",
+        "label": "Файл платёжек",
+        "params": {
+          "account": "{{ счёт_банка }}",
+          "path": "{{ файл }}",
+          "payments": "[{'Сумма': п['Сумма'], 'Получатель': п['Получатель'], 'ПолучательИНН': п['ИНН'], 'ПолучательСчет': п['Счёт'], 'ПолучательБИК': п['БИК'], 'НазначениеПлатежа': п['Назначение']} for п in в_оплату]"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Отклонённые",
+        "params": {
+          "path": "{{ файл_отклонённых }}",
+          "rows": "отклонено"
+        },
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2350,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "book"
+      },
+      {
+        "id": "e1",
+        "source": "book",
+        "sourceHandle": "out",
+        "target": "rows"
+      },
+      {
+        "id": "e2",
+        "source": "rows",
+        "sourceHandle": "out",
+        "target": "split"
+      },
+      {
+        "id": "e3",
+        "source": "split",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "ask"
+      },
+      {
+        "id": "e5",
+        "source": "ask",
+        "sourceHandle": "done",
+        "target": "ok"
+      },
+      {
+        "id": "e6",
+        "source": "ask",
+        "sourceHandle": "rejected",
+        "target": "no"
+      },
+      {
+        "id": "e7",
+        "source": "ask",
+        "sourceHandle": "timeout",
+        "target": "no"
+      },
+      {
+        "id": "e8",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "file"
+      },
+      {
+        "id": "e9",
+        "source": "file",
+        "sourceHandle": "out",
+        "target": "csv"
+      },
+      {
+        "id": "e10",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

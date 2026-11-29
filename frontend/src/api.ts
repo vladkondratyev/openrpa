@@ -24,6 +24,7 @@ export type ProcessNode = {
   label?: string;
   params: Record<string, unknown>;
   position?: { x: number; y: number };
+  mock?: { output?: string; vars?: Record<string, unknown>; error?: string };
 };
 
 export type ProcessEdge = { id?: string; source: string; sourceHandle?: string; target: string };
@@ -33,6 +34,8 @@ export type Definition = {
   outputs: string[];
   nodes: ProcessNode[];
   edges: ProcessEdge[];
+  settings?: { self_healing?: boolean; heal_after_seconds?: number };
+  tests?: import("./pages/DebugPanel").TestCase[];
 };
 
 export type Process = {

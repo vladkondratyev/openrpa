@@ -28,7 +28,7 @@ def _conns(ctx: Context, p: P) -> Dict[str, Any]:
     out: Dict[str, Any] = {}
     engine = p.get("engine") or "tesseract"
     if engine == "yandex":
-        out["yandex_conn"] = ctx.ai_connection(p.get("yandex") or "")
+        out["yandex_conn"] = ctx.ai_connection(p.get("yandex") or "", provider="yandexgpt")
     if engine == "ai":
         out["ai_conn"] = ctx.ai_connection(p.get("model") or "")
     return out
