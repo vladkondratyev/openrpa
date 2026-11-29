@@ -972,3 +972,61 @@ def test_roi():
     assert r["saved_hours_per_month"] == 32 and r["monthly_savings"] == 30000 and r["one_time_cost"] == 100000
     assert r["payback_months"] == 3.3 and r["first_year"] == 260000
     assert roi(RoiIn(hours_per_month=1, hour_cost=100, dev_days=10, day_cost=1000))["payback_months"] is None
+
+
+# ---------------------------------------------------------------- рекордер окон Windows (ядро)
+def _el(app, ctype, name="", id_="", window="", pwd=False):
+    return {"app": app, "control_type": ctype, "name": name, "id": id_, "window": window, "is_password": pwd,
+            "runtime_id": (app, ctype, name, id_)}
+
+
+def test_desktop_recorder_core():
+    from rpa_engine import validate
+    from rpa_robot.desktop_recorder import DesktopRecording
+    rec = DesktopRecording()
+    login = _el("abs.exe", "Edit", "Логин", "txtLogin", "АБС «Операционный день» — Вход")
+    pwd = _el("abs.exe", "Edit", "Пароль", "txtPassword", "АБС «Операционный день» — Вход", pwd=True)
+    rec.click(login)
+    for ch in "operator":
+        rec.char(ch, login)
+    rec.key("tab", [], login)
+    for ch in "S3cret!":
+        rec.char(ch, pwd)
+    rec.key("enter", [], pwd)
+    rec.click(_el("abs.exe", "Button", "Новое платёжное поручение", "1234"))  # числовой id → селектор по имени
+    acc = _el("abs.exe", "Edit", "Счёт получателя", "edtAccount")
+    rec.click(acc)
+    for ch in "40702810900000000000":
+        rec.char(ch, acc)
+    rec.backspace()
+    rec.char("1", acc)
+    rec.click(_el("EXCEL.EXE", "DataItem", "B2", "", "реестр_29.11.xlsx — Excel"))
+    rec.key("c", ["ctrl"], _el("EXCEL.EXE", "DataItem", "B2"))
+    d = rec.to_process()
+    assert validate(d) == []
+    kinds = [(n["type"], n["params"]) for n in d["nodes"][1:-1]]
+    assert kinds[0] == ("desktop.activate", {"app": "abs", "window": "Вход"})
+    assert kinds[1] == ("desktop.set_text", {"selector": "app=abs; role=edit; id=txtLogin", "text": "{{ логин }}"})
+    assert kinds[2] == ("desktop.type", {"hotkey": "tab"})
+    assert kinds[3] == ("desktop.set_text", {"selector": "app=abs; role=edit; id=txtPassword", "text": "{{ secret('пароль_abs') }}"})
+    assert "S3cret" not in json.dumps(d, ensure_ascii=False)  # пароль не попал в процесс
+    assert kinds[4] == ("desktop.type", {"hotkey": "enter"})
+    assert kinds[5] == ("desktop.click", {"selector": "app=abs; role=button; name=Новое платёжное поручение"})
+    assert kinds[6][1]["text"] == "{{ счёт_получателя }}"
+    assert {"name": "счёт_получателя", "default": "40702810900000000001"} in d["variables"]
+    assert kinds[7] == ("desktop.activate", {"app": "EXCEL", "window": "Excel"})
+    assert kinds[8][0] == "desktop.click" and kinds[9] == ("desktop.type", {"hotkey": "ctrl+c"})
+    assert rec.secrets == 1
+
+
+def test_desktop_recorder_repeated_keys_and_empty_click():
+    from rpa_robot.desktop_recorder import DesktopRecording
+    rec = DesktopRecording()
+    f = _el("app.exe", "Edit", "Поиск", "q")
+    rec.click(f)  # щелчок в поле без ввода — шага нет
+    rec.key("tab", [], f)
+    rec.key("tab", [], f)
+    rec.key("x", [], f)  # обычная буква без модификаторов — это ввод, а не горячая клавиша
+    d = rec.to_process()
+    types = [n["type"] for n in d["nodes"][1:-1]]
+    assert types == ["desktop.activate", "desktop.type", "desktop.type"]

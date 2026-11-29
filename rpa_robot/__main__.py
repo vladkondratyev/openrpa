@@ -62,6 +62,12 @@ def main() -> int:
     ins.add_argument("--window", default="")
     ins.add_argument("--depth", type=int, default=6)
 
+    rd = sub.add_parser("record-desktop", help="записать действия в окнах Windows и превратить их в процесс")
+    rd.add_argument("--out", help="сохранить процесс в JSON-файл")
+    rd.add_argument("--server", default=os.environ.get("RPA_SERVER"), help="сразу создать процесс в оркестраторе")
+    rd.add_argument("--token", default=os.environ.get("RPA_TOKEN", ""))
+    rd.add_argument("--name", default="Записанный процесс (окна)")
+
     dis = sub.add_parser("discover", help="поиск процессов для автоматизации: сбор активных окон (только с согласия)")
     dis.add_argument("--server", default=os.environ.get("RPA_SERVER", "http://localhost:8000"))
     dis.add_argument("--token", default=os.environ.get("RPA_TOKEN", ""))
@@ -70,6 +76,10 @@ def main() -> int:
                      help="подтверждаю, что у сотрудника есть письменное согласие на сбор (обязательно)")
 
     args = parser.parse_args()
+    if args.cmd == "record-desktop":
+        from .desktop_recorder import main as record_desktop_main
+
+        return record_desktop_main(args)
     if args.cmd == "discover":
         if not args.consent:
             print("Сбор данных о работе сотрудника возможен только с его согласия (152-ФЗ, ТК РФ).\n"
