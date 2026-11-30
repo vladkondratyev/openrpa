@@ -1,10 +1,57 @@
 import { useEffect, useRef, useState } from "react";
-import { api, ArtifactInfo, duration, fetchBlob, fmtTime, Job, LogLine } from "../api";
+import { api, ArtifactInfo, can, duration, fetchBlob, fmtTime, Job, LogLine, Me } from "../api";
 import { StatusBadge } from "../components";
 
 const ACTIVE = ["queued", "running"];
 
-export default function JobDetail({ jobId }: { jobId: number }) {
+type Explain = { source: "ai" | "rules" | "none"; cause: string; fix: string; params: Record<string, unknown> | null; confidence: string;
+  node: { id: string; type: string; label: string; params: Record<string, unknown> } | null; ai_error?: string };
+
+function ExplainPanel({ job, me }: { job: Job; me: Me | null }) {
+  const [ex, setEx] = useState<Explain | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  const run = async () => {
+    setBusy(true); setMsg(null);
+    try { setEx(await api<Explain>(`/api/jobs/${job.id}/explain`, { method: "POST" })); }
+    catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
+  const apply = async () => {
+    if (!ex?.params) return;
+    try {
+      const r = await api<{ version: number }>(`/api/jobs/${job.id}/explain/apply`, { method: "POST", json: { params: ex.params } });
+      setMsg(`Исправление применено — версия процесса ${r.version}. Запустите процесс снова.`);
+    } catch (e) { setMsg((e as Error).message); }
+  };
+  const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v));
+  return (
+    <div className="explain">
+      {!ex && <button className="small" onClick={run} disabled={busy}>{busy ? "Разбираю…" : "✨ Разобрать ошибку"}</button>}
+      {ex && (
+        <div className="explain-box">
+          <div className="small muted">{ex.source === "ai" ? `Разбор ИИ${ex.confidence ? ` · уверенность ${ex.confidence}` : ""}` : "Разбор по правилам"}{ex.node ? ` · блок «${ex.node.label || ex.node.id}» (${ex.node.type})` : ""}</div>
+          <p><b>Причина.</b> {ex.cause}</p>
+          <p><b>Что сделать.</b> {ex.fix}</p>
+          {ex.params && ex.node && (
+            <>
+              <table className="table compact">
+                <thead><tr><th>Параметр</th><th>Было</th><th>Предлагается</th></tr></thead>
+                <tbody>{Object.entries(ex.params).map(([k, v]) => (
+                  <tr key={k}><td className="code small">{k}</td><td className="code small"><s>{show(ex.node!.params[k] ?? "")}</s></td><td className="code small">{show(v)}</td></tr>
+                ))}</tbody>
+              </table>
+              {can(me, "developer") && job.process_id && <button className="small" onClick={apply}>Применить исправление (новая версия процесса)</button>}
+            </>
+          )}
+          {ex.ai_error && <div className="muted small">Модель ИИ недоступна: {ex.ai_error}</div>}
+        </div>
+      )}
+      {msg && <div className="info-box small">{msg}</div>}
+    </div>
+  );
+}
+
+export default function JobDetail({ jobId, me }: { jobId: number; me?: Me | null }) {
   const [job, setJob] = useState<Job | null>(null);
   const [logs, setLogs] = useState<LogLine[]>([]);
   const [artifacts, setArtifacts] = useState<ArtifactInfo[]>([]);
@@ -86,6 +133,7 @@ export default function JobDetail({ jobId }: { jobId: number }) {
             </a>
           )}
           <pre>{job.error}</pre>
+          {job.status === "failed" && <ExplainPanel job={job} me={me ?? null} />}
         </div>
       )}
 

@@ -172,6 +172,7 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
   const [debugState, setDebugState] = useState<DebugState | null>(null);
   const [fixes, setFixes] = useState<SelectorFix[]>([]);
   const [fixesOpen, setFixesOpen] = useState(false);
+  const [assistOpen, setAssistOpen] = useState(false);
   const loadFixes = () => api<SelectorFix[]>(`/api/selector-fixes?process_id=${processId}`).then(setFixes).catch(() => {});
   useEffect(() => {
     loadFixes();
@@ -396,6 +397,7 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
           <span className="spacer" />
           {status && <span className="muted">{status}</span>}
           {fixes.length > 0 && <button className="warn-chip" onClick={() => setFixesOpen(true)}>Робот исправил селекторы: {fixes.length}</button>}
+          <button className="secondary" onClick={() => setAssistOpen(!assistOpen)} title="Попросите изменить процесс или объяснить, что он делает">✨ Помощник</button>
           <button className="secondary" onClick={check}>Проверить</button>
           <button className="secondary" onClick={() => setDebugOpen(!debugOpen)}>🐞 Отладка</button>
           <button className="secondary" onClick={save} disabled={!dirty}>Сохранить</button>
@@ -510,6 +512,18 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
             </div>
           </div>
         )}
+        {assistOpen && (
+          <AssistPanel processId={processId} current={definition} onClose={() => setAssistOpen(false)}
+            onApply={(def) => {
+              setMeta({ ...def, variables: def.variables || [], outputs: def.outputs || [] });
+              const f = toFlow(def);
+              setNodes(f.nodes);
+              setEdges(f.edges);
+              markDirty();
+              setStatus("Схема изменена помощником — проверьте и сохраните");
+              setTimeout(() => flow.fitView({ padding: 0.2, maxZoom: 1.1 }), 100);
+            }} />
+        )}
         {running && (
           <RunDialog
             processId={processId}
@@ -520,6 +534,66 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
         )}
       </div>
     </CatalogCtx.Provider>
+  );
+}
+
+type AssistMsg = { role: "user" | "assistant"; text: string; definition?: Definition | null;
+  changes?: { added: string[]; removed: string[]; changed: string[]; edges_changed: number } | null; errors?: string[]; applied?: boolean };
+
+function AssistPanel({ processId, current, onApply, onClose }: { processId: number; current: () => Definition;
+  onApply: (d: Definition) => void; onClose: () => void }) {
+  const [msgs, setMsgs] = useState<AssistMsg[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const send = async () => {
+    const message = text.trim();
+    if (!message) return;
+    const history = msgs.map((m) => ({ role: m.role, text: m.text }));
+    setMsgs((m) => [...m, { role: "user", text: message }]);
+    setText("");
+    setBusy(true);
+    try {
+      const r = await api<{ reply: string; definition: Definition | null; changes: AssistMsg["changes"]; errors: string[] }>(
+        `/api/processes/${processId}/assist`, { method: "POST", json: { message, definition: current(), history } });
+      setMsgs((m) => [...m, { role: "assistant", text: r.reply || "Готово.", definition: r.definition, changes: r.changes, errors: r.errors }]);
+    } catch (e) {
+      setMsgs((m) => [...m, { role: "assistant", text: "Ошибка: " + (e as Error).message }]);
+    } finally { setBusy(false); }
+  };
+  const apply = (i: number) => {
+    const d = msgs[i].definition;
+    if (!d) return;
+    onApply(d);
+    setMsgs((m) => m.map((x, j) => (j === i ? { ...x, applied: true } : x)));
+  };
+  return (
+    <div className="assist">
+      <div className="assist-head"><b>✨ Помощник</b><span className="spacer" /><button className="secondary small" onClick={onClose}>Закрыть</button></div>
+      <div className="assist-log">
+        {msgs.length === 0 && <div className="muted small">Например: «добавь проверку ИНН перед созданием документа», «при ошибке отправь письмо ответственному», «объясни, что делает процесс», «почему упал последний запуск?». Изменения применяются к схеме только по кнопке; сохранить — как обычно.</div>}
+        {msgs.map((m, i) => (
+          <div key={i} className={"assist-msg " + m.role}>
+            <div>{m.text}</div>
+            {m.changes && (
+              <div className="small muted assist-changes">
+                {m.changes.added.length > 0 && <div>+ {m.changes.added.join(", ")}</div>}
+                {m.changes.removed.length > 0 && <div>− {m.changes.removed.join(", ")}</div>}
+                {m.changes.changed.length > 0 && <div>✎ {m.changes.changed.join(", ")}</div>}
+                {m.changes.edges_changed > 0 && <div>связей изменено: {m.changes.edges_changed}</div>}
+              </div>
+            )}
+            {m.errors && m.errors.length > 0 && <div className="small neg">Проверка: {m.errors.slice(0, 3).join("; ")}</div>}
+            {m.definition && <button className="small" disabled={m.applied} onClick={() => apply(i)}>{m.applied ? "Применено" : "Применить к схеме"}</button>}
+          </div>
+        ))}
+        {busy && <div className="muted small">Модель думает…</div>}
+      </div>
+      <div className="assist-input">
+        <textarea rows={2} value={text} placeholder="Что изменить или объяснить?" onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(); }} />
+        <button onClick={send} disabled={busy || !text.trim()}>Отправить</button>
+      </div>
+    </div>
   );
 }
 
