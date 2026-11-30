@@ -20,7 +20,7 @@ from .models import (
 )
 
 log = logging.getLogger("rpa.orchestrator")
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 
 ROBOT_ONLINE_SECONDS = 30      # робот онлайн, если heartbeat был не позже
 ROBOT_LOST_SECONDS = 120       # запуск падает, если его робот молчит дольше

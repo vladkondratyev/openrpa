@@ -15,7 +15,7 @@ import httpx
 
 from rpa_engine import Context, run_process
 
-VERSION = "0.8.1"
+VERSION = "0.9.0"
 log = logging.getLogger("rpa.robot")
 
 
