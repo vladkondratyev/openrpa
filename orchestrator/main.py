@@ -68,6 +68,7 @@ class RunIn(BaseModel):
     inputs: Dict[str, Any] = {}
     tags: List[str] = []
     robot: Optional[str] = None
+    env: Optional[str] = None  # dev | test | prod; пусто — prod, если выложена, иначе последняя версия
 
 
 class ScheduleIn(BaseModel):
@@ -120,7 +121,7 @@ class FinishIn(BaseModel):
 # ---------------------------------------------------------------- сериализация
 def process_out(p: Process, full: bool = True) -> Dict[str, Any]:
     out = {"id": p.id, "name": p.name, "description": p.description, "version": p.version,
-           "minutes_saved": p.minutes_saved or 0,
+           "minutes_saved": p.minutes_saved or 0, "test_version": p.test_version, "prod_version": p.prod_version,
            "created_at": iso(p.created_at), "updated_at": iso(p.updated_at)}
     if full:
         out["definition"] = p.definition
@@ -136,7 +137,7 @@ def job_out(j: Job, who: Optional[Principal] = None) -> Dict[str, Any]:
         "failed_node": j.failed_node, "inputs": for_viewer(j.inputs, who), "outputs": for_viewer(j.outputs, who),
         "required_tags": j.required_tags, "robot_name": j.robot_name, "executed_by": j.executed_by,
         "source": j.source, "cancel_requested": j.cancel_requested, "queue_id": j.queue_id,
-        "started_by": j.started_by,
+        "started_by": j.started_by, "environment": j.environment or "dev",
         "created_at": iso(j.created_at), "started_at": iso(j.started_at), "finished_at": iso(j.finished_at),
     }
 
@@ -254,7 +255,9 @@ def run_process(pid: int, body: RunIn, db: Session = Depends(get_session),
     errors = validate(p.definition)
     if errors:
         raise HTTPException(422, {"message": "Процесс содержит ошибки", "errors": errors})
-    job = services.create_job(db, p, body.inputs, body.tags, body.robot, "manual", started_by=who.username)
+    if body.env not in (None, "", "auto", "dev", "test", "prod"):
+        raise HTTPException(422, "Окружение: dev, test или prod")
+    job = services.create_job(db, p, body.inputs, body.tags, body.robot, "manual", started_by=who.username, env=body.env)
     audit(db, who, "process.run", "job", job.id, {"process": p.name})
     return job_out(job)
 
@@ -465,10 +468,14 @@ from .oauth_tokens import router as oauth_router  # noqa: E402
 from .discovery import router as discovery_router  # noqa: E402
 from .privacy import for_storage, router as privacy_router  # noqa: E402
 from .assist import router as assist_router  # noqa: E402
+from .releases import router as releases_router  # noqa: E402
+from .backup import router as backup_router  # noqa: E402
 
 app.include_router(extra_router)
 app.include_router(privacy_router)
 app.include_router(assist_router)
+app.include_router(releases_router)
+app.include_router(backup_router)
 app.include_router(v03_router)
 app.include_router(observability_router)
 app.include_router(mcp_router)

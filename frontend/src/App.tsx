@@ -11,6 +11,8 @@ import Marketplace from "./pages/Marketplace";
 import Discovery from "./pages/Discovery";
 import OcrTemplates from "./pages/OcrTemplates";
 import Privacy from "./pages/Privacy";
+import Releases from "./pages/Releases";
+import Backup from "./pages/Backup";
 import Processes from "./pages/Processes";
 import Queues from "./pages/Queues";
 import Robots from "./pages/Robots";
@@ -47,6 +49,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
       { href: "#/schedules", label: "Расписания", match: ["#/schedules"] },
       { href: "#/triggers", label: "Триггеры", match: ["#/triggers"] },
       { href: "#/queues", label: "Очереди", match: ["#/queues"] },
+      { href: "#/releases", label: "Выкладка", match: ["#/releases"] },
     ],
   },
   {
@@ -66,6 +69,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
       { href: "#/secrets", label: "Секреты", match: ["#/secrets"], role: "developer" },
       { href: "#/users", label: "Пользователи", match: ["#/users"], role: "admin" },
       { href: "#/privacy", label: "Персональные данные", match: ["#/privacy"], role: "admin" },
+      { href: "#/backup", label: "Резервная копия", match: ["#/backup"], role: "admin" },
       { href: "#/audit", label: "Аудит", match: ["#/audit"], role: "admin" },
     ],
   },
@@ -129,6 +133,8 @@ export default function App() {
   else if (parts[0] === "users") page = <Users />;
   else if (parts[0] === "audit") page = <Audit />;
   else if (parts[0] === "privacy") page = <Privacy />;
+  else if (parts[0] === "releases") page = <Releases me={me} />;
+  else if (parts[0] === "backup") page = <Backup />;
   else page = <Processes />;
 
   const logout = () => {

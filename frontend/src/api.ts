@@ -44,6 +44,8 @@ export type Process = {
   description: string;
   version: number;
   minutes_saved?: number;
+  test_version?: number | null;
+  prod_version?: number | null;
   updated_at: string;
   definition?: Definition;
 };
@@ -53,6 +55,7 @@ export type Job = {
   process_id: number | null;
   process_name: string;
   process_version: number;
+  environment?: "dev" | "test" | "prod";
   status: "queued" | "running" | "success" | "failed" | "cancelled";
   error: string | null;
   failed_node: string | null;

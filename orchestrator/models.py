@@ -42,6 +42,8 @@ class Process(Base):
     definition = Column(JSON, nullable=False)
     version = Column(Integer, nullable=False, default=1)
     minutes_saved = Column(Integer, default=0)  # ручной труд за один успешный запуск, минут
+    test_version = Column(Integer, nullable=True)  # версия, выложенная в тест
+    prod_version = Column(Integer, nullable=True)  # версия, выложенная в прод (её берут расписания, очереди, триггеры)
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow)
 
@@ -92,6 +94,7 @@ class Job(Base):
     started_at = Column(DateTime, nullable=True)
     finished_at = Column(DateTime, nullable=True)
     executed_by = Column(String(200), nullable=True)
+    environment = Column(String(10), default="dev")  # dev | test | prod
 
 
 class JobLog(Base):
@@ -336,6 +339,23 @@ class DiscoveryEvent(Base):
     name = Column(String(120), default="")       # для action: подпись элемента после маскирования
 
 
+class Release(Base):
+    """Заявка на выкладку версии процесса в окружение test/prod (и её решение — правило «четырёх глаз»)."""
+    __tablename__ = "process_releases"
+    id = Column(Integer, primary_key=True)
+    process_id = Column(Integer, index=True, nullable=False)
+    env = Column(String(10), nullable=False)
+    version = Column(Integer, nullable=False)
+    previous = Column(Integer, nullable=True)            # что было в окружении до выкладки
+    status = Column(String(20), default="pending", index=True)  # pending | approved | rejected | cancelled
+    comment = Column(Text, default="")
+    requested_by = Column(String(200), default="")
+    decided_by = Column(String(200), nullable=True)
+    decision_comment = Column(Text, default="")
+    created_at = Column(DateTime, default=utcnow)
+    decided_at = Column(DateTime, nullable=True)
+
+
 class DiscoveryLink(Base):
     """Процесс, созданный из найденной цепочки: база для отчёта «до/после»."""
     __tablename__ = "discovery_links"
@@ -349,9 +369,9 @@ class DiscoveryLink(Base):
 
 
 _MIGRATIONS = {
-    "processes": {"minutes_saved": "INTEGER DEFAULT 0"},
+    "processes": {"minutes_saved": "INTEGER DEFAULT 0", "test_version": "INTEGER", "prod_version": "INTEGER"},
     "discovery_events": {"kind": "VARCHAR(10) DEFAULT 'window'", "role": "VARCHAR(20) DEFAULT ''", "name": "VARCHAR(120) DEFAULT ''"},
-    "jobs": {"queue_id": "INTEGER", "started_by": "VARCHAR(200)"},
+    "jobs": {"queue_id": "INTEGER", "started_by": "VARCHAR(200)", "environment": "VARCHAR(10) DEFAULT 'dev'"},
 }
 
 

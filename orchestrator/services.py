@@ -20,7 +20,7 @@ from .models import (
 )
 
 log = logging.getLogger("rpa.orchestrator")
-VERSION = "0.7.0"
+VERSION = "0.8.0"
 
 ROBOT_ONLINE_SECONDS = 30      # робот онлайн, если heartbeat был не позже
 ROBOT_LOST_SECONDS = 120       # запуск падает, если его робот молчит дольше
@@ -41,14 +41,20 @@ def create_job(
     schedule_id: Optional[int] = None,
     started_by: Optional[str] = None,
     queue_id: Optional[int] = None,
+    env: Optional[str] = "auto",
 ) -> Job:
+    """env: dev | test | prod | auto (prod, если выложена, иначе последняя версия) — см. orchestrator/releases.py."""
+    from .releases import env_tags, resolve
+
+    env_name, version, definition = resolve(db, process, env)
     job = Job(
         process_id=process.id,
         process_name=process.name,
-        process_version=process.version,
-        definition=process.definition,
+        process_version=version,
+        definition=definition,
+        environment=env_name,
         inputs=inputs or {},
-        required_tags=sorted(set(required_tags or [])),
+        required_tags=sorted(set((required_tags or []) + env_tags(db, env_name))),
         robot_name=robot_name or None,
         source=source,
         schedule_id=schedule_id,

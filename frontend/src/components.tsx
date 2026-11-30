@@ -64,12 +64,17 @@ export function RunDialog({
   definition,
   onClose,
   onStarted,
+  envs,
+  defaultEnv = "auto",
 }: {
   processId: number;
   definition?: Definition;
   onClose: () => void;
   onStarted: (job: Job) => void;
+  envs?: { dev: number; test?: number | null; prod?: number | null };
+  defaultEnv?: "auto" | "dev" | "test" | "prod";
 }) {
+  const [env, setEnv] = useState<string>(defaultEnv);
   const vars = definition?.variables || [];
   const [inputs, setInputs] = useState<Record<string, string>>(
     Object.fromEntries(vars.map((v) => [v.name, showValue(v.default)])),
@@ -95,6 +100,7 @@ export function RunDialog({
           inputs: Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, parseValue(v)])),
           tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
           robot: robot || null,
+          env: env === "auto" ? null : env,
         },
       });
       onStarted(job);
@@ -117,6 +123,17 @@ export function RunDialog({
             <input value={inputs[v.name] ?? ""} onChange={(e) => setInputs({ ...inputs, [v.name]: e.target.value })} />
           </label>
         ))}
+        {envs && (envs.test || envs.prod) && (
+          <label className="field">
+            <span>Окружение</span>
+            <select value={env} onChange={(e) => setEnv(e.target.value)}>
+              <option value="auto">По умолчанию — {envs.prod ? `прод (v${envs.prod})` : `последняя (v${envs.dev})`}</option>
+              <option value="dev">Разработка — последняя версия (v{envs.dev})</option>
+              {envs.test && <option value="test">Тест (v{envs.test})</option>}
+              {envs.prod && <option value="prod">Прод (v{envs.prod})</option>}
+            </select>
+          </label>
+        )}
         <label className="field">
           <span>Робот</span>
           <select value={robot} onChange={(e) => setRobot(e.target.value)}>
@@ -169,5 +186,52 @@ export function Logo({ size = 32 }: { size?: number }) {
       <circle cx="22" cy="41" r="2" fill="#f0abfc" />
       <circle cx="42" cy="41" r="2" fill="#f0abfc" />
     </svg>
+  );
+}
+
+// ---------------------------------------------------------------- сравнение версий процесса
+export type ProcessDiff = {
+  added: { id: string; label: string; type: string }[];
+  removed: { id: string; label: string; type: string }[];
+  changed: { id: string; label: string; type: string; old_label?: string; fields: string[]; params: { name: string; old: unknown; new: unknown }[] }[];
+  edges_added: string[];
+  edges_removed: string[];
+  variables: { added: string[]; removed: string[]; changed: string[] };
+  outputs: { added: string[]; removed: string[] };
+  settings: string[];
+  empty: boolean;
+};
+
+const show = (v: unknown) => (v === undefined || v === null ? "—" : typeof v === "string" ? v : JSON.stringify(v));
+
+export function DiffView({ d }: { d: ProcessDiff }) {
+  if (d.empty) return <p className="muted">Отличий нет.</p>;
+  return (
+    <div className="diff">
+      {d.added.map((n) => <div key={"a" + n.id} className="diff-row add">+ блок «{n.label}» <span className="muted small">{n.type}</span></div>)}
+      {d.removed.map((n) => <div key={"r" + n.id} className="diff-row del">− блок «{n.label}» <span className="muted small">{n.type}</span></div>)}
+      {d.changed.map((n) => (
+        <div key={"c" + n.id} className="diff-row chg">
+          ✎ «{n.label}»{n.fields.includes("label") && n.old_label ? <span className="muted small"> (было «{n.old_label}»)</span> : null}
+          {n.fields.includes("type") && <span className="muted small"> · сменился тип блока</span>}
+          {n.params.length > 0 && (
+            <table className="table compact"><tbody>
+              {n.params.map((p) => (
+                <tr key={p.name}><td className="code small">{p.name}</td><td className="code small"><s>{show(p.old)}</s></td><td className="code small">{show(p.new)}</td></tr>
+              ))}
+            </tbody></table>
+          )}
+        </div>
+      ))}
+      {d.edges_added.map((e) => <div key={"ea" + e} className="diff-row add small">+ связь {e}</div>)}
+      {d.edges_removed.map((e) => <div key={"er" + e} className="diff-row del small">− связь {e}</div>)}
+      {(d.variables.added.length > 0 || d.variables.removed.length > 0 || d.variables.changed.length > 0) && (
+        <div className="diff-row chg small">Переменные: {[...d.variables.added.map((v) => "+" + v), ...d.variables.removed.map((v) => "−" + v), ...d.variables.changed.map((v) => "✎" + v)].join(", ")}</div>
+      )}
+      {(d.outputs.added.length > 0 || d.outputs.removed.length > 0) && (
+        <div className="diff-row chg small">Выходные: {[...d.outputs.added.map((v) => "+" + v), ...d.outputs.removed.map((v) => "−" + v)].join(", ")}</div>
+      )}
+      {d.settings.length > 0 && <div className="diff-row chg small">Настройки: {d.settings.join(", ")}</div>}
+    </div>
   );
 }

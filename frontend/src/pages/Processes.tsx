@@ -86,7 +86,7 @@ export default function Processes() {
                   </a>
                 </td>
                 <td className="muted">{p.description}</td>
-                <td>v{p.version}</td>
+                <td className="nowrap">v{p.version}{p.test_version ? <span className="env-badge env-test" title="Версия в тесте">т v{p.test_version}</span> : null}{p.prod_version ? <span className="env-badge env-prod" title="Версия в проде — её запускают расписания, очереди и триггеры">п v{p.prod_version}</span> : null}</td>
                 <td className="muted">{p.minutes_saved ? `${p.minutes_saved} мин` : "—"}</td>
                 <td>{fmtTime(p.updated_at)}</td>
                 <td className="actions">
@@ -131,6 +131,7 @@ export default function Processes() {
         <RunDialog
           processId={running.id}
           definition={running.definition}
+          envs={{ dev: running.version, test: running.test_version, prod: running.prod_version }}
           onClose={() => setRunning(null)}
           onStarted={(job) => navigate(`/jobs/${job.id}`)}
         />

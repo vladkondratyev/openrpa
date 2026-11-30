@@ -17,7 +17,7 @@ import {
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { api, BlockDef, Definition, fetchBlob, fmtTime, ParamDef, Process } from "../api";
 import { navigate } from "../App";
-import { parseValue, RunDialog, showValue } from "../components";
+import { DiffView, parseValue, ProcessDiff, RunDialog, showValue } from "../components";
 import { DebugPanel, DebugState, TestCase, TestsSection } from "./DebugPanel";
 
 type Mock = { output?: string; vars?: Record<string, unknown>; error?: string };
@@ -528,6 +528,8 @@ function DesignerInner({ processId, focusNode }: { processId: number; focusNode:
           <RunDialog
             processId={processId}
             definition={definition()}
+            envs={{ dev: proc.version, test: proc.test_version, prod: proc.prod_version }}
+            defaultEnv="dev"
             onClose={() => setRunning(false)}
             onStarted={(job) => navigate(`/jobs/${job.id}`)}
           />
@@ -880,9 +882,18 @@ function ProcessSettings({ proc, meta, onChange, tests }: { proc: Process; meta:
 
 type VersionInfo = { version: number; author: string; created_at: string; blocks: number };
 
+type Envs = { dev: number; test: number | null; prod: number | null; four_eyes: { test: boolean; prod: boolean };
+  pending: { id: number; env: string; version: number; requested_by: string; comment: string }[] };
+
 function Versions({ proc }: { proc: Process }) {
   const [list, setList] = useState<VersionInfo[] | null>(null);
-  const load = () => api<VersionInfo[]>(`/api/processes/${proc.id}/versions`).then(setList).catch(() => setList([]));
+  const [envs, setEnvs] = useState<Envs | null>(null);
+  const [diff, setDiff] = useState<{ a: number; b: number; d: ProcessDiff } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const load = () => {
+    api<VersionInfo[]>(`/api/processes/${proc.id}/versions`).then(setList).catch(() => setList([]));
+    api<Envs>(`/api/processes/${proc.id}/environments`).then(setEnvs).catch(() => setEnvs(null));
+  };
   useEffect(() => {
     load();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -892,6 +903,20 @@ function Versions({ proc }: { proc: Process }) {
     await api(`/api/processes/${proc.id}/versions/${v}/restore`, { method: "POST" });
     window.location.reload();
   };
+  const compare = async (a: number, b: number) => {
+    try { setDiff({ a, b, d: await api<ProcessDiff>(`/api/processes/${proc.id}/diff?a=${a}&b=${b}`) }); }
+    catch (e) { setMsg((e as Error).message); }
+  };
+  const release = async (env: "test" | "prod") => {
+    const version = env === "test" ? proc.version : (envs?.test || proc.version);
+    const comment = prompt(`Выложить v${version} в ${env === "test" ? "тест" : "прод"}. Комментарий (что изменилось):`, "");
+    if (comment === null) return;
+    try {
+      const r = await api<{ status: string }>(`/api/processes/${proc.id}/releases`, { method: "POST", json: { env, version, comment } });
+      setMsg(r.status === "pending" ? "Заявка создана — её подтверждает другой разработчик в разделе «Выкладка»." : `v${version} выложена в ${env === "test" ? "тест" : "прод"}.`);
+      load();
+    } catch (e) { setMsg((e as Error).message); }
+  };
   const exportJson = async () => {
     const url = await fetchBlob(`/api/processes/${proc.id}/export`);
     const a = document.createElement("a");
@@ -899,20 +924,51 @@ function Versions({ proc }: { proc: Process }) {
     a.download = `${proc.name}.json`;
     a.click();
   };
+  const badges = (v: number) => (
+    <>{envs?.test === v && <span className="env-badge env-test">тест</span>}{envs?.prod === v && <span className="env-badge env-prod">прод</span>}</>
+  );
   return (
     <>
+      <h4>Окружения</h4>
+      {envs && (
+        <div className="envs small">
+          <div>Разработка: <b>v{envs.dev}</b> · тест: <b>{envs.test ? `v${envs.test}` : "—"}</b> · прод: <b>{envs.prod ? `v${envs.prod}` : "—"}</b></div>
+          {envs.pending.map((r) => (
+            <div key={r.id} className="muted">⏳ заявка: v{r.version} → {r.env === "prod" ? "прод" : "тест"} ({r.requested_by}) — <a href="#/releases">рассмотреть</a></div>
+          ))}
+          <div className="row">
+            <button className="secondary small" disabled={envs.test === proc.version} onClick={() => release("test")}>В тест v{proc.version}</button>
+            <button className="small" disabled={!(envs.test || proc.version) || envs.prod === (envs.test || proc.version)} onClick={() => release("prod")}>
+              В прод v{envs.test || proc.version}{envs.four_eyes.prod ? " (с подтверждением)" : ""}
+            </button>
+          </div>
+          {envs.prod && envs.prod !== proc.version && <button className="link small" onClick={() => compare(envs.prod!, proc.version)}>что изменилось с прода (v{envs.prod} → v{proc.version})</button>}
+          <div className="muted">Расписания, очереди, триггеры и API запускают версию из прода, если она есть.</div>
+        </div>
+      )}
+      {msg && <div className="info-box small">{msg}</div>}
       <h4>Версии</h4>
       <div className="versions">
         {(list || []).slice(0, 8).map((v) => (
           <div key={v.version} className="row small">
-            <b>v{v.version}</b>
+            <b>v{v.version}</b>{badges(v.version)}
             <span className="muted">{fmtTime(v.created_at)} · {v.author || "—"}</span>
             <span className="spacer" />
+            {v.version !== proc.version && <button className="link small" onClick={() => compare(v.version, proc.version)}>сравнить</button>}
             {v.version !== proc.version && <button className="link small" onClick={() => restore(v.version)}>вернуть</button>}
           </div>
         ))}
       </div>
       <button className="secondary small" onClick={exportJson}>⬇ Экспорт JSON</button>
+      {diff && (
+        <div className="modal-backdrop" onClick={() => setDiff(null)}>
+          <div className="modal wide" onClick={(e) => e.stopPropagation()}>
+            <h3>Что изменилось: v{diff.a} → v{diff.b}</h3>
+            <DiffView d={diff.d} />
+            <div className="row end"><button className="secondary" onClick={() => setDiff(null)}>Закрыть</button></div>
+          </div>
+        </div>
+      )}
     </>
   );
 }

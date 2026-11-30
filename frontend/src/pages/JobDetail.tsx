@@ -107,7 +107,7 @@ export default function JobDetail({ jobId, me }: { jobId: number; me?: Me | null
       <a href="#/jobs" className="link small">← Запуски</a>
       <header className="page-head">
         <h1>
-          Запуск #{job.id}: {job.process_name} <span className="muted">v{job.process_version}</span>
+          Запуск #{job.id}: {job.process_name} <span className="muted">v{job.process_version}</span>{job.environment && job.environment !== "dev" && <span className={`env-badge env-${job.environment}`}>{job.environment === "prod" ? "прод" : "тест"}</span>}
         </h1>
         <StatusBadge status={job.status} />
         {ACTIVE.includes(job.status) && (

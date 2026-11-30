@@ -49,7 +49,7 @@ export default function Jobs({ processId }: { processId?: number }) {
               <tr key={j.id} className="clickable" onClick={() => (window.location.hash = `/jobs/${j.id}`)}>
                 <td>{j.id}</td>
                 <td>
-                  {j.process_name} <span className="muted">v{j.process_version}</span>
+                  {j.process_name} <span className="muted">v{j.process_version}{j.environment && j.environment !== "dev" ? <span className={`env-badge env-${j.environment}`}>{j.environment === "prod" ? "прод" : "тест"}</span> : null}</span>
                 </td>
                 <td>
                   <StatusBadge status={j.status} />
