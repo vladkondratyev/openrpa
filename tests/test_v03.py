@@ -280,6 +280,30 @@ def test_self_healing_web_real_browser():
     assert run_process(d, None, Context()).status == "failed"  # без настройки — честная ошибка
 
 
+LABELED = """<html><body><form onsubmit="document.title='вошёл:'+document.getElementById('user-login').value;return false">
+<label for="user-login">Логин</label><input id="user-login" name="username">
+<label for="user-password">Пароль</label><input id="user-password" name="password" type="password">
+<button type="submit">Войти</button></form></body></html>"""
+
+
+def test_self_healing_uses_field_label():
+    """Редизайн переименовал id полей; поле узнаётся по подписи <label> («Логин»), как его узнаёт человек."""
+    url = "data:text/html;charset=utf-8," + quote(LABELED)
+    d = proc([("s", "core.start"), ("o", "web.open", {"headless": True, "url": url}),
+              ("f", "web.fill", {"selector": "#username", "value": "robot", "timeout": 3}, {"label": "Логин"}),
+              ("p", "web.fill", {"selector": "#password", "value": "x", "timeout": 3}, {"label": "Пароль"}),
+              ("c", "web.click", {"selector": 'role=button[name="Войти"]', "timeout": 3}),
+              ("t", "web.evaluate", {"script": "() => document.title", "result": "title"}),
+              ("x", "web.close")],
+             [("s", "out", "o"), ("o", "out", "f"), ("f", "out", "p"), ("p", "out", "c"), ("c", "out", "t"), ("t", "out", "x")],
+             outputs=["title"], settings={"self_healing": True, "heal_after_seconds": 1})
+    ctx = Context()
+    res = run_process(d, None, ctx)
+    assert res.status == "success", res.error
+    assert res.outputs == {"title": "вошёл:robot"}
+    assert [(f["old"], f["new"]) for f in ctx.selector_fixes] == [("#username", "#user-login"), ("#password", "#user-password")]
+
+
 def test_healing_ai_fallback(monkeypatch):
     from rpa_engine import healing, llm
 

@@ -50,7 +50,8 @@ CANDIDATES_JS = r"""
     else sel = path(el);
     if (seen.has(sel)) continue;
     seen.add(sel);
-    out.push({tag, sel, id: el.id || '', name: a('name'), type: a('type'), role: a('role'), text,
+    const lbl = (el.labels && el.labels[0]) ? el.labels[0].innerText.trim().replace(/\s+/g, ' ').slice(0, 80) : '';
+    out.push({tag, sel, id: el.id || '', name: a('name'), type: a('type'), role: a('role'), text, label: lbl,
               placeholder: a('placeholder'), aria: a('aria-label'), title: a('title'), testid: a('data-testid'),
               cls: (typeof el.className === 'string' ? el.className : '').slice(0, 60)});
   }
@@ -76,8 +77,8 @@ def tokens(text: str) -> List[str]:
 
 
 def _cand_text(c: Dict[str, Any]) -> str:
-    return " ".join(str(c.get(k) or "") for k in ("id", "name", "text", "placeholder", "aria", "title", "testid",
-                                                  "value", "description"))
+    return " ".join(str(c.get(k) or "") for k in ("id", "name", "text", "label", "placeholder", "aria", "title",
+                                                  "testid", "value", "description"))
 
 
 def score(old_selector: str, label: str, cand: Dict[str, Any], action: str = "") -> float:
