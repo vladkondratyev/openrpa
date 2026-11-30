@@ -1,0 +1,258 @@
+{
+  "name": "Убытки: первичная проверка и распределение",
+  "category": "Страхование",
+  "description": "Сверяет заявленные убытки с полисами: действует ли полис на дату события, превышает ли сумма порог. Простые случаи — к выплате, крупные — эксперту, без полиса или вне срока — в отказ с причиной.",
+  "minutes_saved": 25,
+  "tags": [
+    "убытки",
+    "полисы",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "убытки_файл",
+        "default": "D:\\Убытки\\реестр.xlsx"
+      },
+      {
+        "name": "полисы_файл",
+        "default": "D:\\Убытки\\полисы.xlsx"
+      },
+      {
+        "name": "порог",
+        "default": 100000
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Убытки\\распределение.xlsx"
+      }
+    ],
+    "outputs": [
+      "итог"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ub_o",
+        "type": "excel.open",
+        "label": "Реестр убытков",
+        "params": {
+          "path": "{{ убытки_файл }}",
+          "book": "уб"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ub",
+        "type": "excel.read_table",
+        "label": "Реестр убытков: строки",
+        "params": {
+          "book": "уб",
+          "sheet": "Убытки",
+          "result": "убытки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "pol_o",
+        "type": "excel.open",
+        "label": "Полисы",
+        "params": {
+          "path": "{{ полисы_файл }}",
+          "book": "пол"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "pol",
+        "type": "excel.read_table",
+        "label": "Полисы: строки",
+        "params": {
+          "book": "пол",
+          "sheet": "Полисы",
+          "result": "полисы"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "cls",
+        "type": "core.python",
+        "label": "Распределить",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nпол = {str(п['Полис']): п for п in полисы}\nк_выплате, эксперту, отказ = [], [], []\nfor у in убытки:\n    п = пол.get(str(у['Полис']))\n    if not п:\n        отказ.append(dict(у, Причина='полис не найден'))\n        continue\n    if not (дата(п['Начало']) <= дата(у['Дата события']) <= дата(п['Окончание'])):\n        отказ.append(dict(у, Причина='событие вне срока полиса'))\n        continue\n    (эксперту if float(у['Сумма']) >= float(порог) else к_выплате).append(у)\nитог = {'к_выплате': len(к_выплате), 'эксперту': len(эксперту), 'отказ': len(отказ)}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «К выплате»",
+        "params": {
+          "book": "итог",
+          "sheet": "К выплате",
+          "rows": "к_выплате"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Эксперту»",
+        "params": {
+          "book": "итог",
+          "sheet": "Эксперту",
+          "rows": "эксперту"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w2",
+        "type": "excel.write_table",
+        "label": "Лист «Отказ»",
+        "params": {
+          "book": "итог",
+          "sheet": "Отказ",
+          "rows": "отказ"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ub_o",
+        "sourceHandle": "out",
+        "target": "ub"
+      },
+      {
+        "id": "e1",
+        "source": "pol_o",
+        "sourceHandle": "out",
+        "target": "pol"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e4",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_w2"
+      },
+      {
+        "id": "e5",
+        "source": "out_w2",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e6",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ub_o"
+      },
+      {
+        "id": "e7",
+        "source": "ub",
+        "sourceHandle": "out",
+        "target": "pol_o"
+      },
+      {
+        "id": "e8",
+        "source": "pol",
+        "sourceHandle": "out",
+        "target": "cls"
+      },
+      {
+        "id": "e9",
+        "source": "cls",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e10",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

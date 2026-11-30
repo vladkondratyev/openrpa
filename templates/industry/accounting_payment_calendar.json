@@ -1,0 +1,254 @@
+{
+  "name": "Бухгалтерия: платёжный календарь",
+  "category": "Бухгалтерия и HR",
+  "description": "Собирает неоплаченные счета в платёжный календарь по неделям и контрагентам, выделяет просроченные и сохраняет календарь в Excel для финансового директора.",
+  "minutes_saved": 40,
+  "tags": [
+    "счета",
+    "платежи",
+    "календарь",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "счета",
+        "default": "D:\\Финансы\\счета.xlsx"
+      },
+      {
+        "name": "календарь",
+        "default": "D:\\Финансы\\платёжный_календарь.xlsx"
+      }
+    ],
+    "outputs": [
+      "просрочено"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "iv_o",
+        "type": "excel.open",
+        "label": "Счета к оплате",
+        "params": {
+          "path": "{{ счета }}",
+          "book": "сч"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "iv",
+        "type": "excel.read_table",
+        "label": "Счета к оплате: строки",
+        "params": {
+          "book": "сч",
+          "sheet": "Счета",
+          "result": "счета_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "cal",
+        "type": "core.python",
+        "label": "Календарь",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nк_оплате = [dict(с, Неделя=f\"{дата(с['Срок']).isocalendar()[0]}-W{дата(с['Срок']).isocalendar()[1]:02d}\", Просрочен='да' if дата(с['Срок']) < today() else '') for с in счета_строки if с['Статус'] != 'Оплачен']\nпросрочено = [с for с in к_оплате if с['Просрочен']]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "wk",
+        "type": "table.group_sum",
+        "label": "По неделям",
+        "params": {
+          "rows": "к_оплате",
+          "by": "Неделя",
+          "sum": "Сумма",
+          "result": "по_неделям"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "ca",
+        "type": "table.group_sum",
+        "label": "По контрагентам",
+        "params": {
+          "rows": "к_оплате",
+          "by": "Контрагент",
+          "sum": "Сумма",
+          "result": "по_контрагентам"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ календарь }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «По неделям»",
+        "params": {
+          "book": "итог",
+          "sheet": "По неделям",
+          "rows": "по_неделям"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «По контрагентам»",
+        "params": {
+          "book": "итог",
+          "sheet": "По контрагентам",
+          "rows": "по_контрагентам"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w2",
+        "type": "excel.write_table",
+        "label": "Лист «Просрочено»",
+        "params": {
+          "book": "итог",
+          "sheet": "Просрочено",
+          "rows": "просрочено"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "iv_o",
+        "sourceHandle": "out",
+        "target": "iv"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_w2"
+      },
+      {
+        "id": "e4",
+        "source": "out_w2",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e5",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "iv_o"
+      },
+      {
+        "id": "e6",
+        "source": "iv",
+        "sourceHandle": "out",
+        "target": "cal"
+      },
+      {
+        "id": "e7",
+        "source": "cal",
+        "sourceHandle": "out",
+        "target": "wk"
+      },
+      {
+        "id": "e8",
+        "source": "wk",
+        "sourceHandle": "out",
+        "target": "ca"
+      },
+      {
+        "id": "e9",
+        "source": "ca",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e10",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

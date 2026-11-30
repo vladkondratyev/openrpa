@@ -1,0 +1,176 @@
+{
+  "name": "ЖКХ: проверка показаний счётчиков",
+  "category": "Энергетика и ЖКХ",
+  "description": "Проверяет показания приборов учёта: меньше прошлых, скачок потребления выше порога или пропуск — в список на проверку контролёру, остальные — к начислению.",
+  "minutes_saved": 35,
+  "tags": [
+    "показания",
+    "счётчики",
+    "CSV",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "показания",
+        "default": "D:\\ЖКХ\\показания.csv"
+      },
+      {
+        "name": "множитель",
+        "default": 3
+      },
+      {
+        "name": "результат",
+        "default": "D:\\ЖКХ\\проверка.xlsx"
+      }
+    ],
+    "outputs": [
+      "на_проверку"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Показания",
+        "params": {
+          "path": "{{ показания }}",
+          "result": "показания_строки"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "chk",
+        "type": "core.python",
+        "label": "Проверить",
+        "params": {
+          "code": "к_начислению, на_проверку = [], []\nfor п in показания_строки:\n    if not str(п.get('Текущее') or '').strip():\n        на_проверку.append(dict(п, Причина='нет показаний'))\n        continue\n    тек, прош = float(п['Текущее']), float(п['Предыдущее'])\n    if тек < прош:\n        на_проверку.append(dict(п, Причина='меньше предыдущих'))\n    elif прош and (тек - прош) > float(п.get('Норма') or 0) * float(множитель):\n        на_проверку.append(dict(п, Причина='скачок потребления'))\n    else:\n        к_начислению.append(dict(п, Расход=тек - прош))"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «К начислению»",
+        "params": {
+          "book": "итог",
+          "sheet": "К начислению",
+          "rows": "к_начислению"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «На проверку»",
+        "params": {
+          "book": "итог",
+          "sheet": "На проверку",
+          "rows": "на_проверку"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e1",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e2",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e3",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e4",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "chk"
+      },
+      {
+        "id": "e5",
+        "source": "chk",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e6",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

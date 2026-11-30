@@ -1,0 +1,272 @@
+{
+  "name": "Маркетплейсы: сводка продаж по товарам",
+  "category": "Ритейл",
+  "description": "Объединяет выгрузки заказов маркетплейсов (CSV), считает выручку и количество по артикулам и площадкам и сохраняет сводку в Excel.",
+  "minutes_saved": 40,
+  "tags": [
+    "маркетплейсы",
+    "продажи",
+    "CSV",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "папка",
+        "default": "D:\\Маркетплейсы\\выгрузки"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Маркетплейсы\\сводка.xlsx"
+      }
+    ],
+    "outputs": [
+      "по_площадкам"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Выгрузки заказов",
+        "params": {
+          "folder": "{{ папка }}",
+          "pattern": "*.csv",
+          "result": "файлы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Заказы",
+        "params": {
+          "name": "заказы",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый файл",
+        "params": {
+          "collection": "файлы",
+          "item": "файл"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Прочитать",
+        "params": {
+          "path": "{{ файл }}",
+          "result": "строки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "add",
+        "type": "core.python",
+        "label": "Добавить",
+        "params": {
+          "code": "площадка = os.path.basename(файл).split('_')[0]\nзаказы += [dict(с, Площадка=площадка, Выручка=float(str(с['Цена']).replace(',', '.')) * int(с['Количество'])) for с in строки if с.get('Статус') != 'Отменён']"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "sku",
+        "type": "table.group_sum",
+        "label": "По артикулам",
+        "params": {
+          "rows": "заказы",
+          "by": "Артикул",
+          "sum": "Выручка",
+          "result": "по_артикулам"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mp",
+        "type": "table.group_sum",
+        "label": "По площадкам",
+        "params": {
+          "rows": "заказы",
+          "by": "Площадка",
+          "sum": "Выручка",
+          "result": "по_площадкам"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «По артикулам»",
+        "params": {
+          "book": "итог",
+          "sheet": "По артикулам",
+          "rows": "по_артикулам"
+        },
+        "position": {
+          "x": 700,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «По площадкам»",
+        "params": {
+          "book": "итог",
+          "sheet": "По площадкам",
+          "rows": "по_площадкам"
+        },
+        "position": {
+          "x": 1030,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e1",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e2",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e3",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e4",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e5",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e6",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "rd"
+      },
+      {
+        "id": "e7",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "add"
+      },
+      {
+        "id": "e8",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "sku"
+      },
+      {
+        "id": "e9",
+        "source": "sku",
+        "sourceHandle": "out",
+        "target": "mp"
+      },
+      {
+        "id": "e10",
+        "source": "mp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e11",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

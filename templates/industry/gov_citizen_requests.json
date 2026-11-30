@@ -1,0 +1,111 @@
+{
+  "name": "Обращения граждан: регистрация и сроки",
+  "category": "Госсектор",
+  "description": "Читает обращения из почтового ящика, присваивает номер, определяет тематику по ключевым словам и срок ответа (30 дней по 59-ФЗ) и ведёт реестр в CSV.",
+  "minutes_saved": 15,
+  "tags": [
+    "обращения",
+    "59-ФЗ",
+    "почта",
+    "реестр"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр_файл",
+        "default": "D:\\Обращения\\реестр.csv"
+      }
+    ],
+    "outputs": [
+      "реестр"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "read",
+        "type": "email.read",
+        "label": "Новые обращения",
+        "params": {
+          "host": "imap.company.local",
+          "username": "obrashcheniya@company.local",
+          "password": "imap_password",
+          "result": "письма"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "reg",
+        "type": "core.python",
+        "label": "Зарегистрировать",
+        "params": {
+          "code": "темы = {'ЖКХ': ['отоплен', 'вод', 'мусор', 'подъезд'], 'Дороги': ['дорог', 'яма', 'асфальт'], 'Транспорт': ['автобус', 'маршрут']}\nреестр = []\nfor i, п in enumerate(письма, 1):\n    текст = (п['subject'] + ' ' + п['text']).lower()\n    тема = next((т for т, слова in темы.items() if any(с in текст for с in слова)), 'Прочее')\n    реестр.append({'Номер': f\"ОГ-{today():%Y%m%d}-{i:03d}\", 'От': п['from'], 'Тема': тема, 'Тема письма': п['subject'],\n                   'Поступило': today().strftime('%d.%m.%Y'), 'Срок ответа': (today() + datetime.timedelta(days=30)).strftime('%d.%m.%Y')})"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Реестр",
+        "params": {
+          "path": "{{ реестр_файл }}",
+          "rows": "реестр"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "read"
+      },
+      {
+        "id": "e1",
+        "source": "read",
+        "sourceHandle": "out",
+        "target": "reg"
+      },
+      {
+        "id": "e2",
+        "source": "reg",
+        "sourceHandle": "out",
+        "target": "csv"
+      },
+      {
+        "id": "e3",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

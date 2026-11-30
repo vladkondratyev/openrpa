@@ -1,0 +1,192 @@
+{
+  "name": "Перевозчики: проверка реквизитов в реестре рейсов",
+  "category": "Логистика",
+  "description": "Проверяет ИНН и банковские реквизиты перевозчиков в реестре рейсов перед оплатой: ошибки — на отдельный лист с причиной, корректные — к оплате.",
+  "minutes_saved": 20,
+  "tags": [
+    "перевозчики",
+    "ИНН",
+    "оплата",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр",
+        "default": "D:\\Логистика\\рейсы.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Логистика\\к_оплате.xlsx"
+      }
+    ],
+    "outputs": [
+      "ошибки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "tr_o",
+        "type": "excel.open",
+        "label": "Реестр рейсов",
+        "params": {
+          "path": "{{ реестр }}",
+          "book": "рейсы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "tr",
+        "type": "excel.read_table",
+        "label": "Реестр рейсов: строки",
+        "params": {
+          "book": "рейсы",
+          "sheet": "Рейсы",
+          "result": "рейсы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "chk",
+        "type": "core.python",
+        "label": "Проверить реквизиты",
+        "params": {
+          "code": "from rpa_engine.banking import check_inn, check_account\nк_оплате, ошибки = [], []\nfor р in рейсы:\n    причины = []\n    if not check_inn(р['ИНН']):\n        причины.append('ИНН')\n    if not check_account(р['Счёт'], р['БИК']):\n        причины.append('счёт/БИК')\n    (ошибки.append(dict(р, Ошибка=', '.join(причины))) if причины else к_оплате.append(р))"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «К оплате»",
+        "params": {
+          "book": "итог",
+          "sheet": "К оплате",
+          "rows": "к_оплате"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Ошибки»",
+        "params": {
+          "book": "итог",
+          "sheet": "Ошибки",
+          "rows": "ошибки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "tr_o",
+        "sourceHandle": "out",
+        "target": "tr"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "tr_o"
+      },
+      {
+        "id": "e5",
+        "source": "tr",
+        "sourceHandle": "out",
+        "target": "chk"
+      },
+      {
+        "id": "e6",
+        "source": "chk",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e7",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

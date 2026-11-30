@@ -1,0 +1,181 @@
+{
+  "name": "Полисы: напоминания о пролонгации",
+  "category": "Страхование",
+  "description": "Находит полисы, которые заканчиваются в ближайшие N дней, отправляет клиентам письма с датой окончания и сохраняет список для агентов.",
+  "minutes_saved": 30,
+  "tags": [
+    "пролонгация",
+    "полисы",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "полисы_файл",
+        "default": "D:\\Полисы\\портфель.xlsx"
+      },
+      {
+        "name": "дней",
+        "default": 30
+      },
+      {
+        "name": "список",
+        "default": "D:\\Полисы\\к_продлению.csv"
+      }
+    ],
+    "outputs": [
+      "к_продлению"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "pol_o",
+        "type": "excel.open",
+        "label": "Полисы",
+        "params": {
+          "path": "{{ полисы_файл }}",
+          "book": "пол"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "pol",
+        "type": "excel.read_table",
+        "label": "Полисы: строки",
+        "params": {
+          "book": "пол",
+          "sheet": "Полисы",
+          "result": "полисы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "sel",
+        "type": "core.python",
+        "label": "Истекают скоро",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nграница = today() + datetime.timedelta(days=int(дней))\nк_продлению = [п for п in полисы if today() <= дата(п['Окончание']) <= граница and п.get('Email')]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый полис",
+        "params": {
+          "collection": "к_продлению",
+          "item": "п"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Письмо клиенту",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ п['Email'] }}",
+          "subject": "Полис {{ п['Полис'] }} заканчивается {{ п['Окончание'] }}",
+          "body": "Здравствуйте, {{ п['Клиент'] }}!\nСрок действия полиса {{ п['Полис'] }} заканчивается {{ п['Окончание'] }}. Чтобы продлить его без перерыва, ответьте на это письмо."
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Список для агентов",
+        "params": {
+          "path": "{{ список }}",
+          "rows": "к_продлению"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "pol_o",
+        "sourceHandle": "out",
+        "target": "pol"
+      },
+      {
+        "id": "e1",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "pol_o"
+      },
+      {
+        "id": "e2",
+        "source": "pol",
+        "sourceHandle": "out",
+        "target": "sel"
+      },
+      {
+        "id": "e3",
+        "source": "sel",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "csv"
+      },
+      {
+        "id": "e6",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

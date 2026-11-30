@@ -928,6 +928,199 @@ print("[ErrorCode: 0x00000000]")
     assert names == ["f101.xml", "f101.xml.sgn", "f102.xml", "f102.xml.sgn"]
 
 
+# ================================================================ отрасли
+def ddmm(days: int) -> str:
+    return (dt.date.today() + dt.timedelta(days=days)).strftime("%d.%m.%Y")
+
+
+@scenario("insurance_claims_triage")
+def _(w, d):
+    ub = write_xlsx(d / "уб.xlsx", "Убытки", [
+        {"Номер": "У-1", "Полис": "П-1", "Дата события": "10.03.2026", "Сумма": 50000},
+        {"Номер": "У-2", "Полис": "П-1", "Дата события": "11.03.2026", "Сумма": 250000},
+        {"Номер": "У-3", "Полис": "П-2", "Дата события": "01.01.2027", "Сумма": 1000},
+        {"Номер": "У-4", "Полис": "П-9", "Дата события": "01.02.2026", "Сумма": 1000}])
+    pol = write_xlsx(d / "пол.xlsx", "Полисы", [{"Полис": "П-1", "Начало": "01.01.2026", "Окончание": "31.12.2026"},
+                                                {"Полис": "П-2", "Начало": "01.01.2026", "Окончание": "31.12.2026"}])
+    res, _, _ = run_template(w, "insurance_claims_triage", {"убытки_файл": str(ub), "полисы_файл": str(pol), "порог": 100000,
+                                                            "результат": str(d / "итог.xlsx")})
+    assert res.outputs["итог"] == {"к_выплате": 1, "эксперту": 1, "отказ": 2}
+    assert [r[-1] for r in read_xlsx(d / "итог.xlsx", "Отказ")[1:]] == ["событие вне срока полиса", "полис не найден"]
+
+
+@scenario("insurance_policy_renewals")
+def _(w, d):
+    pol = write_xlsx(d / "пол.xlsx", "Полисы", [
+        {"Полис": "П-1", "Клиент": "Клиент 1", "Окончание": ddmm(10), "Email": "c1@example.ru"},
+        {"Полис": "П-2", "Клиент": "Клиент 2", "Окончание": ddmm(90), "Email": "c2@example.ru"},
+        {"Полис": "П-3", "Клиент": "Клиент 3", "Окончание": ddmm(-5), "Email": "c3@example.ru"}])
+    res, _, _ = run_template(w, "insurance_policy_renewals", {"полисы_файл": str(pol), "дней": 30, "список": str(d / "сп.csv")})
+    assert [m["To"] for m in w.sent] == ["c1@example.ru"] and "П-1" in w.sent[0]["Subject"]
+    assert len(res.outputs["к_продлению"]) == 1
+
+
+@scenario("marketplace_sales_report")
+def _(w, d):
+    (d / "in").mkdir()
+    write_csv(d / "in" / "ozon_1.csv", [{"Артикул": "A1", "Цена": "100", "Количество": "2", "Статус": "Доставлен"},
+                                        {"Артикул": "A2", "Цена": "50", "Количество": "1", "Статус": "Отменён"}])
+    write_csv(d / "in" / "wb_1.csv", [{"Артикул": "A1", "Цена": "100,5", "Количество": "1", "Статус": "Доставлен"}])
+    res, _, _ = run_template(w, "marketplace_sales_report", {"папка": str(d / "in"), "отчёт": str(d / "сводка.xlsx")})
+    assert {r["Площадка"]: r["сумма"] for r in res.outputs["по_площадкам"]} == {"ozon": 200.0, "wb": 100.5}
+    assert read_xlsx(d / "сводка.xlsx", "По артикулам")[1][:2] == ["A1", 300.5]
+
+
+@scenario("retail_stock_reorder")
+def _(w, d):
+    st = write_xlsx(d / "ост.xlsx", "Остатки", [
+        {"Артикул": "A1", "Товар": "Бумага", "Остаток": 5, "Минимум": 20, "Поставщик Email": "s1@example.ru"},
+        {"Артикул": "A2", "Товар": "Ручки", "Остаток": 100, "Минимум": 20, "Поставщик Email": "s1@example.ru"},
+        {"Артикул": "A3", "Товар": "Скрепки", "Остаток": 0, "Минимум": 10, "Поставщик Email": "s2@example.ru"}])
+    res, _, _ = run_template(w, "retail_stock_reorder", {"остатки_файл": str(st)})
+    assert sorted(m["To"] for m in w.sent) == ["s1@example.ru", "s2@example.ru"]
+    assert "A1 Бумага — 35 шт." in w.sent[0].get_content() and "Ручки" not in w.sent[0].get_content()
+
+
+@scenario("logistics_delay_notify")
+def _(w, d):
+    csv = write_csv(d / "ст.csv", [{"Номер": "О-1", "Статус": "В пути", "План": ddmm(1), "Прогноз": ddmm(3), "Email": "a@example.ru"},
+                                   {"Номер": "О-2", "Статус": "В пути", "План": ddmm(2), "Прогноз": ddmm(2), "Email": "b@example.ru"},
+                                   {"Номер": "О-3", "Статус": "Доставлено", "План": ddmm(-2), "Прогноз": ddmm(-1), "Email": "c@example.ru"}])
+    res, _, logs = run_template(w, "logistics_delay_notify", {"статусы": str(csv)})
+    assert [m["To"] for m in w.sent] == ["a@example.ru"] and any("Задержек: 1 из 3" in m for _, m in logs)
+
+
+@scenario("logistics_carriers_check")
+def _(w, d):
+    tr = write_xlsx(d / "р.xlsx", "Рейсы", [
+        {"Рейс": "Р-1", "ИНН": "0010100004", "Счёт": "40702810900000000001", "БИК": "044525000"},
+        {"Рейс": "Р-2", "ИНН": "0010100005", "Счёт": "40702810900000000001", "БИК": "044525000"}])
+    res, _, _ = run_template(w, "logistics_carriers_check", {"реестр": str(tr), "результат": str(d / "итог.xlsx")})
+    errs = {e["Рейс"]: e["Ошибка"] for e in res.outputs["ошибки"]}
+    assert "ИНН" in errs["Р-2"] and len(read_xlsx(d / "итог.xlsx", "Ошибки")) == len(errs) + 1
+
+
+@scenario("manufacturing_plan_fact")
+def _(w, d):
+    pl = write_xlsx(d / "п.xlsx", "План", [{"Участок": "Цех 1", "Изделие": "И-1", "План": 100}, {"Участок": "Цех 2", "Изделие": "И-2", "План": 50}])
+    fa = write_xlsx(d / "ф.xlsx", "Факт", [{"Участок": "Цех 1", "Изделие": "И-1", "Выпуск": 98}, {"Участок": "Цех 2", "Изделие": "И-2", "Выпуск": 40}])
+    res, _, _ = run_template(w, "manufacturing_plan_fact", {"план": str(pl), "факт": str(fa), "допуск": 5, "отчёт": str(d / "пф.xlsx"),
+                                                            "кому": "head@example.ru"})
+    assert [o["Изделие"] for o in res.outputs["отклонения"]] == ["И-2"] and res.outputs["отклонения"][0]["Отклонение, %"] == -20.0
+    assert "Цех 2 / И-2: -20.0%" in w.sent[0].get_body().get_content()
+
+
+@scenario("manufacturing_purchase_approval")
+def _(w, d):
+    rq = write_xlsx(d / "з.xlsx", "Заявки", [
+        {"Номер": "З-1", "Позиция": "Подшипники", "Сумма": 50000, "Инициатор": "Цех 1", "Обоснование": "ремонт"},
+        {"Номер": "З-2", "Позиция": "Станок", "Сумма": 900000, "Инициатор": "Цех 2", "Обоснование": "замена"},
+        {"Номер": "З-3", "Позиция": "Пресс", "Сумма": 700000, "Инициатор": "Цех 2", "Обоснование": "модернизация"}])
+    w.task_answers = [("Согласовать", {}, ""), ("Отклонить", {}, "нет бюджета")]
+    res, _, _ = run_template(w, "manufacturing_purchase_approval", {"заявки_файл": str(rq), "лимит": 300000, "реестр": str(d / "р.xlsx")})
+    assert [o["Номер"] for o in res.outputs["отклонено"]] == ["З-3"] and res.outputs["отклонено"][0]["Причина"] == "нет бюджета"
+    assert len(read_xlsx(d / "р.xlsx", "Одобрено")) == 3 and len(w.tasks) == 2
+
+
+@scenario("utilities_meter_anomalies")
+def _(w, d):
+    csv = write_csv(d / "п.csv", [{"Счёт": "1", "Предыдущее": "100", "Текущее": "110", "Норма": "15"},
+                                  {"Счёт": "2", "Предыдущее": "100", "Текущее": "90", "Норма": "15"},
+                                  {"Счёт": "3", "Предыдущее": "100", "Текущее": "200", "Норма": "15"},
+                                  {"Счёт": "4", "Предыдущее": "100", "Текущее": "", "Норма": "15"}])
+    res, _, _ = run_template(w, "utilities_meter_anomalies", {"показания": str(csv), "множитель": 3, "результат": str(d / "р.xlsx")})
+    assert [p["Причина"] for p in res.outputs["на_проверку"]] == ["меньше предыдущих", "скачок потребления", "нет показаний"]
+
+
+@scenario("utilities_debtors_notices")
+def _(w, d):
+    db = write_xlsx(d / "д.xlsx", "Должники", [{"Лицевой счёт": "ЛС-1", "Долг": 1500.5, "Email": "a@example.ru"},
+                                               {"Лицевой счёт": "ЛС-2", "Долг": 300, "Email": "b@example.ru"}])
+    res, _, _ = run_template(w, "utilities_debtors_notices", {"должники_файл": str(db), "минимум": 1000, "срок": "25.12.2026",
+                                                              "реестр": str(d / "р.csv")})
+    assert [m["To"] for m in w.sent] == ["a@example.ru"] and "одна тысяча пятьсот" in w.sent[0].get_content().lower()
+    assert len(res.outputs["отправлено"]) == 1
+
+
+@scenario("telecom_tariff_requests")
+def _(w, d):
+    csv = write_csv(d / "з.csv", [{"Заявка": "1", "Номер": "+7 (900) 000-00-01", "Тариф": "Оптимум", "Долг": "0"},
+                                  {"Заявка": "2", "Номер": "12345", "Тариф": "Оптимум", "Долг": "0"},
+                                  {"Заявка": "3", "Номер": "79000000003", "Тариф": "Супер", "Долг": "0"},
+                                  {"Заявка": "4", "Номер": "79000000004", "Тариф": "Базовый", "Долг": "150"}])
+    res, _, _ = run_template(w, "telecom_tariff_requests", {"заявки": str(csv), "тарифы": "Базовый, Оптимум, Максимум",
+                                                            "отклонённые": str(d / "о.csv")})
+    assert [x["data"]["номер"] for x in w.queues["Смена тарифа"]] == ["79000000001"]
+    assert [o["Причина"] for o in res.outputs["отклонено"]] == ["неверный номер", "нет такого тарифа", "есть задолженность"]
+
+
+@scenario("telecom_churn_watchlist")
+def _(w, d):
+    us = write_xlsx(d / "п.xlsx", "Абоненты", [{"Абонент": "А-1", "Прошлый месяц": 100, "Текущий месяц": 20},
+                                               {"Абонент": "А-2", "Прошлый месяц": 100, "Текущий месяц": 90},
+                                               {"Абонент": "А-3", "Прошлый месяц": 10, "Текущий месяц": 4}])
+    res, _, _ = run_template(w, "telecom_churn_watchlist", {"потребление": str(us), "падение": 50, "список": str(d / "у.xlsx"),
+                                                            "кому": "sales@example.ru"})
+    assert [r["Абонент"] for r in res.outputs["риск"]] == ["А-1", "А-3"] and "2 абонентов" in w.sent[0]["Subject"]
+
+
+@scenario("clinic_appointment_reminders")
+def _(w, d):
+    ap = write_xlsx(d / "з.xlsx", "Записи", [{"Номер": "1", "Дата": ddmm(1), "Время": "10:00", "Кабинет": "12", "Email": "p1@example.ru"},
+                                             {"Номер": "2", "Дата": ddmm(2), "Время": "11:00", "Кабинет": "5", "Email": "p2@example.ru"}])
+    res, _, _ = run_template(w, "clinic_appointment_reminders", {"расписание": str(ap), "журнал_файл": str(d / "ж.csv")})
+    assert [m["To"] for m in w.sent] == ["p1@example.ru"] and "кабинет 12" in w.sent[0].get_content()
+    assert len(res.outputs["журнал"]) == 1
+
+
+@scenario("clinic_lab_results_routing")
+def _(w, d):
+    csv = write_csv(d / "р.csv", [{"Карта": "К-1", "Показатель": "Гемоглобин", "Значение": "100", "Мин": "120", "Макс": "160", "Врач": "Терапевт"},
+                                  {"Карта": "К-2", "Показатель": "Глюкоза", "Значение": "5", "Мин": "3.3", "Макс": "5.5", "Врач": "Терапевт"}])
+    w.task_answers = [("Повторить анализ", {}, "")]
+    res, _, _ = run_template(w, "clinic_lab_results_routing", {"результаты": str(csv), "журнал": str(d / "ж.csv")})
+    assert len(w.tasks) == 1 and "К-1" in w.tasks[0]["title"] and res.outputs["рассмотрено"][0]["Решение"] == "Повторить анализ"
+
+
+@scenario("gov_citizen_requests")
+def _(w, d):
+    w.inbox = [mail("Яма на дороге", "Прошу отремонтировать асфальт", "a@example.ru"), mail("Вопрос", "Когда выдадут справку", "b@example.ru")]
+    res, _, _ = run_template(w, "gov_citizen_requests", {"реестр_файл": str(d / "р.csv")})
+    assert [r["Тема"] for r in res.outputs["реестр"]] == ["Дороги", "Прочее"]
+    assert res.outputs["реестр"][0]["Срок ответа"] == ddmm(30)
+
+
+@scenario("gov_assignments_control")
+def _(w, d):
+    asg = write_xlsx(d / "п.xlsx", "Поручения", [
+        {"Номер": "1", "Содержание": "Отчёт", "Исполнитель": "Отдел 1", "Email": "o1@example.ru", "Срок": ddmm(-2), "Статус": "В работе"},
+        {"Номер": "2", "Содержание": "Справка", "Исполнитель": "Отдел 2", "Email": "o2@example.ru", "Срок": ddmm(2), "Статус": "В работе"},
+        {"Номер": "3", "Содержание": "План", "Исполнитель": "Отдел 3", "Email": "o3@example.ru", "Срок": ddmm(20), "Статус": "В работе"},
+        {"Номер": "4", "Содержание": "Акт", "Исполнитель": "Отдел 4", "Email": "o4@example.ru", "Срок": ddmm(-9), "Статус": "Исполнено"}])
+    res, _, _ = run_template(w, "gov_assignments_control", {"поручения": str(asg), "дней": 3, "руководитель": "head@example.ru"})
+    assert [m["To"] for m in w.sent] == ["o1@example.ru", "o2@example.ru", "head@example.ru"]
+    assert "просрочено 1, истекает 1" in w.sent[-1]["Subject"]
+
+
+@scenario("hr_vacation_reminders")
+def _(w, d):
+    g = write_xlsx(d / "г.xlsx", "График", [
+        {"Сотрудник": "Сотрудник 1", "Начало": ddmm(14), "Дней": 14, "Email": "e1@example.ru", "Руководитель Email": "h@example.ru"},
+        {"Сотрудник": "Сотрудник 2", "Начало": ddmm(20), "Дней": 7, "Email": "e2@example.ru", "Руководитель Email": "h@example.ru"}])
+    res, _, _ = run_template(w, "hr_vacation_reminders", {"график": str(g), "за_дней": 14, "журнал_файл": str(d / "ж.csv")})
+    assert [m["To"] for m in w.sent] == ["e1@example.ru"] and w.sent[0]["Cc"] == "h@example.ru"
+
+
+@scenario("accounting_payment_calendar")
+def _(w, d):
+    iv = write_xlsx(d / "с.xlsx", "Счета", [{"Счёт": "1", "Контрагент": "ООО «Ромашка»", "Сумма": 1000, "Срок": ddmm(-3), "Статус": "Не оплачен"},
+                                            {"Счёт": "2", "Контрагент": "ООО «Ромашка»", "Сумма": 500, "Срок": ddmm(10), "Статус": "Не оплачен"},
+                                            {"Счёт": "3", "Контрагент": "АО «Василёк»", "Сумма": 700, "Срок": ddmm(10), "Статус": "Оплачен"}])
+    res, _, _ = run_template(w, "accounting_payment_calendar", {"счета": str(iv), "календарь": str(d / "к.xlsx")})
+    assert [с["Счёт"] for с in res.outputs["просрочено"]] == ["1"]
+    assert read_xlsx(d / "к.xlsx", "По контрагентам")[1] == ["ООО «Ромашка»", 1500, 2]
+
+
 # ================================================================ тесты
 def test_every_template_has_scenario():
     missing = sorted({p.stem for p in TEMPLATES} - set(SCENARIOS))

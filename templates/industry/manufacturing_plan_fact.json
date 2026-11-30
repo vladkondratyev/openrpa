@@ -1,0 +1,250 @@
+{
+  "name": "Производство: план-факт выпуска",
+  "category": "Производство",
+  "description": "Сравнивает план и факт выпуска по участкам, находит отклонения больше допустимого процента и отправляет начальнику производства сводку с отчётом.",
+  "minutes_saved": 30,
+  "tags": [
+    "план-факт",
+    "выпуск",
+    "Excel",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "план",
+        "default": "D:\\Производство\\план.xlsx"
+      },
+      {
+        "name": "факт",
+        "default": "D:\\Производство\\факт.xlsx"
+      },
+      {
+        "name": "допуск",
+        "default": 5
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Производство\\план_факт.xlsx"
+      },
+      {
+        "name": "кому",
+        "default": "production@company.local"
+      }
+    ],
+    "outputs": [
+      "отклонения"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl_o",
+        "type": "excel.open",
+        "label": "План",
+        "params": {
+          "path": "{{ план }}",
+          "book": "план"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl",
+        "type": "excel.read_table",
+        "label": "План: строки",
+        "params": {
+          "book": "план",
+          "sheet": "План",
+          "result": "план_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "fa_o",
+        "type": "excel.open",
+        "label": "Факт",
+        "params": {
+          "path": "{{ факт }}",
+          "book": "факт"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "fa",
+        "type": "excel.read_table",
+        "label": "Факт: строки",
+        "params": {
+          "book": "факт",
+          "sheet": "Факт",
+          "result": "факт_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "cmp",
+        "type": "core.python",
+        "label": "Отклонения",
+        "params": {
+          "code": "факт_по = {(с['Участок'], с['Изделие']): float(с['Выпуск']) for с in факт_строки}\nотклонения = []\nfor с in план_строки:\n    ф = факт_по.get((с['Участок'], с['Изделие']), 0.0)\n    п = float(с['План'])\n    пр = round((ф - п) / п * 100, 1) if п else 0\n    if abs(пр) > float(допуск):\n        отклонения.append({'Участок': с['Участок'], 'Изделие': с['Изделие'], 'План': п, 'Факт': ф, 'Отклонение, %': пр})"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Отклонения»",
+        "params": {
+          "book": "итог",
+          "sheet": "Отклонения",
+          "rows": "отклонения"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Сводка",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ кому }}",
+          "subject": "План-факт: отклонений {{ len(отклонения) }}",
+          "body": "{{ '\\n'.join(f\"{о['Участок']} / {о['Изделие']}: {о['Отклонение, %']}%\" for о in отклонения) or 'Отклонений нет' }}",
+          "attachments": "{{ [отчёт] }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "pl_o",
+        "sourceHandle": "out",
+        "target": "pl"
+      },
+      {
+        "id": "e1",
+        "source": "fa_o",
+        "sourceHandle": "out",
+        "target": "fa"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "pl_o"
+      },
+      {
+        "id": "e5",
+        "source": "pl",
+        "sourceHandle": "out",
+        "target": "fa_o"
+      },
+      {
+        "id": "e6",
+        "source": "fa",
+        "sourceHandle": "out",
+        "target": "cmp"
+      },
+      {
+        "id": "e7",
+        "source": "cmp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "mail"
+      },
+      {
+        "id": "e9",
+        "source": "mail",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

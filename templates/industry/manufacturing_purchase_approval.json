@@ -1,0 +1,280 @@
+{
+  "name": "Закупки: согласование заявок",
+  "category": "Производство",
+  "description": "Заявки на закупку до лимита одобряются сразу, крупные уходят на согласование руководителю в разделе «Задачи»; итоговый реестр — в Excel.",
+  "minutes_saved": 25,
+  "tags": [
+    "закупки",
+    "согласование",
+    "задачи",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "заявки_файл",
+        "default": "D:\\Закупки\\заявки.xlsx"
+      },
+      {
+        "name": "лимит",
+        "default": 300000
+      },
+      {
+        "name": "реестр",
+        "default": "D:\\Закупки\\реестр.xlsx"
+      }
+    ],
+    "outputs": [
+      "отклонено"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rq_o",
+        "type": "excel.open",
+        "label": "Заявки",
+        "params": {
+          "path": "{{ заявки_файл }}",
+          "book": "заявки"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "rq",
+        "type": "excel.read_table",
+        "label": "Заявки: строки",
+        "params": {
+          "book": "заявки",
+          "sheet": "Заявки",
+          "result": "заявки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.python",
+        "label": "Подготовить",
+        "params": {
+          "code": "одобрено, отклонено = [], []\nкрупные = [з for з in заявки if float(з['Сумма']) > float(лимит)]\nодобрено = [з for з in заявки if float(з['Сумма']) <= float(лимит)]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждая крупная",
+        "params": {
+          "collection": "крупные",
+          "item": "з"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "ask",
+        "type": "human.task",
+        "label": "Согласовать",
+        "params": {
+          "title": "Закупка {{ з['Номер'] }}: {{ з['Позиция'] }} на {{ з['Сумма'] }} ₽",
+          "description": "Инициатор: {{ з['Инициатор'] }}. Обоснование: {{ з['Обоснование'] }}",
+          "fields": "комментарий: Комментарий [textarea]",
+          "decisions": "Согласовать\nОтклонить",
+          "role": "operator",
+          "result": "решение"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "ok",
+        "type": "core.python",
+        "label": "Одобрено",
+        "params": {
+          "code": "одобрено.append(з)"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "no",
+        "type": "core.python",
+        "label": "Отклонено",
+        "params": {
+          "code": "отклонено.append(dict(з, Причина=решение.get('comment') or 'отклонено'))"
+        },
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ реестр }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 550
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Одобрено»",
+        "params": {
+          "book": "итог",
+          "sheet": "Одобрено",
+          "rows": "одобрено"
+        },
+        "position": {
+          "x": 700,
+          "y": 550
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Отклонено»",
+        "params": {
+          "book": "итог",
+          "sheet": "Отклонено",
+          "rows": "отклонено"
+        },
+        "position": {
+          "x": 1030,
+          "y": 550
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 550
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 550
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "rq_o",
+        "sourceHandle": "out",
+        "target": "rq"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rq_o"
+      },
+      {
+        "id": "e5",
+        "source": "rq",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e6",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e7",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "ask"
+      },
+      {
+        "id": "e8",
+        "source": "ask",
+        "sourceHandle": "done",
+        "target": "ok"
+      },
+      {
+        "id": "e9",
+        "source": "ask",
+        "sourceHandle": "rejected",
+        "target": "no"
+      },
+      {
+        "id": "e10",
+        "source": "ask",
+        "sourceHandle": "timeout",
+        "target": "no"
+      },
+      {
+        "id": "e11",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "out_o"
+      },
+      {
+        "id": "e12",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}
