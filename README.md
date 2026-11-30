@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.6.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.7.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -95,7 +95,13 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 </tr>
 </table>
 
-## 🆕 Что нового в 0.6 — Task Mining 2.0
+## 🆕 Что нового в 0.7 — ИИ помогает разрабатывать и чинить, данные защищены
+
+- **ИИ-разбор ошибок** — «✨ Разобрать ошибку» в карточке упавшего запуска: причина простыми словами и исправление параметров блока одной кнопкой (новая версия процесса); без ИИ — разбор по правилам. [docs/ai-assistant.md](docs/ai-assistant.md)
+- **ИИ-помощник в дизайнере** — чат рядом со схемой: «добавь проверку…», «что делает процесс?»; изменения проверяются и применяются по кнопке.
+- **Защита персональных данных** — паспорта, СНИЛС, карты, ИНН физлиц, счета, телефоны и почта маскируются в журналах при записи и при просмотре для ролей ниже «Разработчика»; сроки хранения журналов и скриншотов; удаление данных субъекта по запросу; размытие ПДн на скриншотах браузера. Раздел «Персональные данные». [docs/privacy.md](docs/privacy.md)
+
+## Что нового в 0.6 — Task Mining 2.0
 
 - **Режим действий** (по выбору): какой кнопкой, полем или пунктом меню пользовались — только тип и подпись элемента, без значений полей и без перехвата ввода; пароли пропускаются.
 - **Черновик робота из настоящих блоков**: браузер, Excel, почта, PDF, окна 1С и других программ (селекторы `app=…; role=…; name=…`), Citrix — по экрану; или схему соберёт ИИ («С ИИ»).
@@ -348,7 +354,7 @@ docker compose up -d
 Архив с собранным интерфейсом — в [Releases](https://github.com/vladkondratyev/gebrpa/releases/latest), Node.js не нужен.
 
 ```bash
-unzip gebrpa-0.6.0.zip && cd gebrpa-0.6.0
+unzip gebrpa-0.7.0.zip && cd gebrpa-0.7.0
 python3 -m venv .venv && source .venv/bin/activate        # Windows: py -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -r requirements-extra.txt                      # OCR, Citrix, PDF/Word, Claude, LDAP — по желанию
@@ -379,6 +385,10 @@ python -m rpa_robot agent --server http://<оркестратор>:8000 --name r
 | `RPA_OIDC_ISSUER`, `RPA_OIDC_CLIENT_ID`, `RPA_OIDC_ROLES`, `RPA_SAML_IDP_METADATA`… | Корпоративный вход — [docs/sso.md](docs/sso.md) |
 | `RPA_SIEM_URL`, `RPA_SIEM_FORMAT`, `RPA_METRICS_TOKEN` | Аудит в SIEM и доступ Prometheus — [docs/observability.md](docs/observability.md) |
 | `RPA_MARKETPLACE_URL` | Каталог пакетов блоков (по умолчанию gebrpa.ru) |
+| `RPA_PII_MASK` | Маскирование ПДн в журналах: `logs` (по умолчанию), `strict` (+ФИО), `off` |
+| `RPA_PII_VIEW` | Маски во входных данных и результатах для ролей ниже «Разработчика»: `mask` / `off` |
+| `RPA_RETENTION_DAYS` | Срок хранения журналов, скриншотов и данных запусков, дней (0 — бессрочно) |
+| `RPA_PII_SCREENSHOTS` | На роботе: размывать ПДн на скриншотах браузера (`blur`) или нет (`off`) |
 | `RPA_DISCOVERY_DAYS` | Срок хранения данных Task Mining (30 дней) |
 | `RPA_DISCOVERY_TOKEN` | Отдельный токен агентов Task Mining: только отправка событий |
 | `RPA_DISCOVERY_K` | k-анонимность: окна, которые видели меньше k сотрудников, скрываются (3) |
