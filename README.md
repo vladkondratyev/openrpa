@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://gebrpa.ru) · [Видеоурок](https://gebrpa.ru/#video) · [Скачать 0.4.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.5.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -95,7 +95,13 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 </tr>
 </table>
 
-## 🆕 Что нового в 0.4
+## 🆕 Что нового в 0.5
+
+- **Task Mining** — отдельный агент на рабочих местах ([docs/task-mining.md](docs/task-mining.md)): обезличивание на компьютере сотрудника (ФИО, номера, суммы, почта, имена файлов), псевдоним вместо логина, k-анонимность на сервере, отдельный токен только для отправки событий; сотрудник видит всё отправленное, ставит паузу и удаляет свои данные. Карта переходов, выгрузка журнала XES/CSV для PM4Py и ProM, кнопка «В процесс» — черновик робота из найденной цепочки. Без сторонних зависимостей, один файл `.pyz`.
+- **Самовосстановление** находит поля по подписи `<label>` — переименованные при редизайне поля ввода больше не ломают робота.
+- **Видеоуроки** на [gebrpa.ru](https://gebrpa.ru/#video): установка за 5 минут, первый робот за 60 секунд, самовосстановление.
+
+## Что нового в 0.4
 
 - **MCP-сервер**: ИИ-ассистенты находят и запускают процессы GebRPA и получают итог.
 - **Отладка прямо на роботе** — с окнами, 1С, Citrix и сетевыми папками той машины, где процесс работает.
@@ -334,7 +340,7 @@ docker compose up -d
 Архив с собранным интерфейсом — в [Releases](https://github.com/vladkondratyev/gebrpa/releases/latest), Node.js не нужен.
 
 ```bash
-unzip gebrpa-0.4.0.zip && cd gebrpa-0.4.0
+unzip gebrpa-0.5.0.zip && cd gebrpa-0.5.0
 python3 -m venv .venv && source .venv/bin/activate        # Windows: py -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -r requirements-extra.txt                      # OCR, Citrix, PDF/Word, Claude, LDAP — по желанию
