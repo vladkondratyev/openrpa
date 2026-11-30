@@ -127,11 +127,13 @@ def process_out(p: Process, full: bool = True) -> Dict[str, Any]:
     return out
 
 
-def job_out(j: Job) -> Dict[str, Any]:
+def job_out(j: Job, who: Optional[Principal] = None) -> Dict[str, Any]:
+    from .privacy import for_viewer
+
     return {
         "id": j.id, "process_id": j.process_id, "process_name": j.process_name,
         "process_version": j.process_version, "status": j.status, "error": j.error,
-        "failed_node": j.failed_node, "inputs": j.inputs, "outputs": j.outputs,
+        "failed_node": j.failed_node, "inputs": for_viewer(j.inputs, who), "outputs": for_viewer(j.outputs, who),
         "required_tags": j.required_tags, "robot_name": j.robot_name, "executed_by": j.executed_by,
         "source": j.source, "cancel_requested": j.cancel_requested, "queue_id": j.queue_id,
         "started_by": j.started_by,
@@ -258,24 +260,25 @@ def run_process(pid: int, body: RunIn, db: Session = Depends(get_session),
 
 
 # ---------------------------------------------------------------- запуски
-@app.get("/api/jobs", dependencies=[Depends(VIEW)])
+@app.get("/api/jobs")
 def list_jobs(
     process_id: Optional[int] = None,
     status: Optional[str] = None,
     limit: int = Query(100, le=500),
     db: Session = Depends(get_session),
+    who: Principal = Depends(VIEW),
 ) -> List[Dict[str, Any]]:
     q = select(Job).order_by(Job.id.desc()).limit(limit)
     if process_id:
         q = q.where(Job.process_id == process_id)
     if status:
         q = q.where(Job.status == status)
-    return [job_out(j) for j in db.execute(q).scalars()]
+    return [job_out(j, who) for j in db.execute(q).scalars()]
 
 
-@app.get("/api/jobs/{jid}", dependencies=[Depends(VIEW)])
-def get_job(jid: int, db: Session = Depends(get_session)) -> Dict[str, Any]:
-    return job_out(get_or_404(db, Job, jid))
+@app.get("/api/jobs/{jid}")
+def get_job(jid: int, db: Session = Depends(get_session), who: Principal = Depends(VIEW)) -> Dict[str, Any]:
+    return job_out(get_or_404(db, Job, jid), who)
 
 
 @app.get("/api/jobs/{jid}/logs", dependencies=[Depends(VIEW)])
@@ -418,7 +421,7 @@ def agent_logs(jid: int, body: LogsIn, db: Session = Depends(get_session)) -> Di
     job = _agent_job(db, jid)
     for e in body.entries:
         ts = dt.datetime.fromtimestamp(e.ts, dt.timezone.utc).replace(tzinfo=None) if e.ts else utcnow()
-        db.add(JobLog(job_id=jid, ts=ts, level=e.level, node_id=e.node, message=e.message[:20000]))
+        db.add(JobLog(job_id=jid, ts=ts, level=e.level, node_id=e.node, message=for_storage(e.message[:20000])))
     db.commit()
     return {"cancel": bool(job.cancel_requested)}
 
@@ -440,7 +443,7 @@ def agent_finish(jid: int, body: FinishIn, db: Session = Depends(get_session)) -
         raise HTTPException(422, "Недопустимый статус")
     if job.status in services.FINAL_STATUSES:
         return {"ok": False, "reason": f"Запуск уже завершён со статусом {job.status}"}
-    services.finish_job(db, job, body.status, body.error, body.outputs, body.failed_node)
+    services.finish_job(db, job, body.status, for_storage(body.error), body.outputs, body.failed_node)
     return {"ok": True}
 
 
@@ -460,8 +463,12 @@ from .remote_debug import router as remote_debug_router  # noqa: E402
 from .marketplace import router as marketplace_router  # noqa: E402
 from .oauth_tokens import router as oauth_router  # noqa: E402
 from .discovery import router as discovery_router  # noqa: E402
+from .privacy import for_storage, router as privacy_router  # noqa: E402
+from .assist import router as assist_router  # noqa: E402
 
 app.include_router(extra_router)
+app.include_router(privacy_router)
+app.include_router(assist_router)
 app.include_router(v03_router)
 app.include_router(observability_router)
 app.include_router(mcp_router)

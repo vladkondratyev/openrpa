@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import threading
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from croniter import croniter
@@ -19,7 +20,7 @@ from .models import (
 )
 
 log = logging.getLogger("rpa.orchestrator")
-VERSION = "0.6.0"
+VERSION = "0.7.0"
 
 ROBOT_ONLINE_SECONDS = 30      # робот онлайн, если heartbeat был не позже
 ROBOT_LOST_SECONDS = 120       # запуск падает, если его робот молчит дольше
@@ -363,6 +364,7 @@ class Scheduler(threading.Thread):
         super().__init__(daemon=True, name="rpa-scheduler")
         self.interval = interval
         self.stop_event = threading.Event()
+        self.last_purge = -1e9
 
     def run(self) -> None:
         while not self.stop_event.wait(self.interval):
@@ -378,6 +380,13 @@ class Scheduler(threading.Thread):
 
             triggers.poll_all(db)
             triggers.expire_tasks(db)
+            if time.monotonic() - self.last_purge > 3600:  # сроки хранения ПДн — раз в час
+                from .privacy import purge_expired
+
+                self.last_purge = time.monotonic()
+                stats = purge_expired(db)
+                if any(stats.values()):
+                    log.info("Срок хранения: очищено %s", stats)
         except Exception:
             log.exception("Ошибка планировщика")
             db.rollback()

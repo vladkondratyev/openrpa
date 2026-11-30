@@ -109,7 +109,9 @@ def open_browser(ctx: Context, p: P) -> None:
     def screenshot_on_error() -> None:
         web = ctx.resources.get("web")
         if web:
-            ctx.add_artifact("error.png", web["page"].screenshot(full_page=True))
+            from .. import pii
+
+            ctx.add_artifact("error.png", pii.screenshot(web["page"]))
 
     ctx.on_cleanup(close)
     ctx.resources.setdefault("_error_hooks", []).append(screenshot_on_error)
@@ -272,7 +274,9 @@ def screenshot(ctx: Context, p: P) -> None:
     if p.get("path"):
         page.screenshot(path=os.path.expanduser(p["path"]), full_page=True)
     else:
-        ctx.add_artifact("screenshot.png", page.screenshot(full_page=True))
+        from .. import pii
+
+        ctx.add_artifact("screenshot.png", pii.screenshot(page))
 
 
 @block("web.close", "Закрыть браузер", CAT)

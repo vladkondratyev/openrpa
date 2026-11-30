@@ -10,6 +10,7 @@ import Models from "./pages/Models";
 import Marketplace from "./pages/Marketplace";
 import Discovery from "./pages/Discovery";
 import OcrTemplates from "./pages/OcrTemplates";
+import Privacy from "./pages/Privacy";
 import Processes from "./pages/Processes";
 import Queues from "./pages/Queues";
 import Robots from "./pages/Robots";
@@ -64,6 +65,7 @@ const NAV: { title: string; items: NavItem[] }[] = [
       { href: "#/marketplace", label: "Маркетплейс блоков", match: ["#/marketplace"], role: "viewer" },
       { href: "#/secrets", label: "Секреты", match: ["#/secrets"], role: "developer" },
       { href: "#/users", label: "Пользователи", match: ["#/users"], role: "admin" },
+      { href: "#/privacy", label: "Персональные данные", match: ["#/privacy"], role: "admin" },
       { href: "#/audit", label: "Аудит", match: ["#/audit"], role: "admin" },
     ],
   },
@@ -108,7 +110,7 @@ export default function App() {
   if (parts[0] === "designer" && parts[1]) {
     page = <Designer key={parts[1]} processId={Number(parts[1])} focusNode={params.get("node")} />;
   } else if (parts[0] === "jobs" && parts[1]) {
-    page = <JobDetail key={parts[1]} jobId={Number(parts[1])} />;
+    page = <JobDetail key={parts[1]} jobId={Number(parts[1])} me={me} />;
   } else if (parts[0] === "jobs") {
     page = <Jobs processId={params.get("process") ? Number(params.get("process")) : undefined} />;
   } else if (parts[0] === "tasks") {
@@ -126,6 +128,7 @@ export default function App() {
   else if (parts[0] === "discovery") page = <Discovery me={me} />;
   else if (parts[0] === "users") page = <Users />;
   else if (parts[0] === "audit") page = <Audit />;
+  else if (parts[0] === "privacy") page = <Privacy />;
   else page = <Processes />;
 
   const logout = () => {
