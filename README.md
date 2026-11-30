@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.8.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.8.1](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -95,7 +95,11 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 </tr>
 </table>
 
-## 🆕 Что нового в 0.8 — промышленная эксплуатация
+## 🆕 Что нового в 0.8.1 — отраслевые шаблоны
+
+18 новых шаблонов для девяти отраслей — страхование, ритейл и маркетплейсы, логистика, производство, энергетика и ЖКХ, телеком, здравоохранение, госсектор, бухгалтерия и HR (по два базовых сценария на направление, каждый с автотестом). В галерее «Шаблоны» — фильтр по отрасли. Отраслевые страницы — [gebrpa.ru/#industries](https://gebrpa.ru/#industries).
+
+## Что нового в 0.8 — промышленная эксплуатация
 
 - **Окружения dev → test → prod**: расписания, очереди, триггеры и API запускают версию из прода, а правки в дизайнере не ломают рабочие запуски; метки роботов `env=…` разделяют тестовые и боевые машины. [docs/environments.md](docs/environments.md)
 - **Правило «четырёх глаз»**: выкладку в прод подтверждает другой разработчик, перед решением видно, что изменилось; раздел «Выкладка».
@@ -363,7 +367,7 @@ docker compose up -d
 Архив с собранным интерфейсом — в [Releases](https://github.com/vladkondratyev/gebrpa/releases/latest), Node.js не нужен.
 
 ```bash
-unzip gebrpa-0.8.0.zip && cd gebrpa-0.8.0
+unzip gebrpa-0.8.1.zip && cd gebrpa-0.8.1
 python3 -m venv .venv && source .venv/bin/activate        # Windows: py -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -r requirements-extra.txt                      # OCR, Citrix, PDF/Word, Claude, LDAP — по желанию
