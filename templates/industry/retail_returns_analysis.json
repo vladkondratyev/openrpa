@@ -1,0 +1,240 @@
+{
+  "name": "Возвраты: причины и проблемные товары",
+  "category": "Ритейл",
+  "description": "Разбирает выгрузку возвратов: определяет причину по тексту комментария (брак, размер, не соответствует описанию, доставка), считает возвраты по причинам и товарам и выделяет артикулы с долей возвратов выше порога.",
+  "minutes_saved": 35,
+  "tags": [
+    "возвраты",
+    "маркетплейсы",
+    "CSV",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "возвраты",
+        "default": "D:\\Возвраты\\возвраты.csv"
+      },
+      {
+        "name": "продажи",
+        "default": "D:\\Возвраты\\продажи.csv"
+      },
+      {
+        "name": "порог",
+        "default": 10
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Возвраты\\анализ.xlsx"
+      }
+    ],
+    "outputs": [
+      "проблемные"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Возвраты",
+        "params": {
+          "path": "{{ возвраты }}",
+          "result": "возвраты_строки"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "prod",
+        "type": "files.read_csv",
+        "label": "Продажи по артикулам",
+        "params": {
+          "path": "{{ продажи }}",
+          "result": "продажи_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "cls",
+        "type": "core.python",
+        "label": "Причины",
+        "params": {
+          "code": "правила = [('Брак', ['брак', 'сломан', 'не работает', 'дефект']), ('Размер', ['размер', 'маломер', 'большемер', 'не подош']),\n           ('Не соответствует описанию', ['описан', 'цвет', 'фото', 'не тот']), ('Доставка', ['достав', 'повреж', 'опоздал'])]\nfor в in возвраты_строки:\n    т = str(в.get('Комментарий') or '').lower()\n    в['Причина'] = next((п for п, слова in правила if any(с in т for с in слова)), 'Другое')\n    в['Возвратов'] = 1\nпродано = {str(п['Артикул']): int(п['Продано']) for п in продажи_строки}\nпо_артикулам = {}\nfor в in возвраты_строки:\n    по_артикулам[str(в['Артикул'])] = по_артикулам.get(str(в['Артикул']), 0) + 1\nпроблемные = [{'Артикул': а, 'Возвратов': к, 'Продано': продано.get(а, 0), 'Доля, %': round(к / продано[а] * 100, 1)}\n              for а, к in по_артикулам.items() if продано.get(а) and к / продано[а] * 100 >= float(порог)]\nпроблемные.sort(key=lambda x: -x['Доля, %'])"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "grp",
+        "type": "table.group_sum",
+        "label": "По причинам",
+        "params": {
+          "rows": "возвраты_строки",
+          "by": "Причина",
+          "sum": "Возвратов",
+          "result": "по_причинам"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «По причинам»",
+        "params": {
+          "book": "итог",
+          "sheet": "По причинам",
+          "rows": "по_причинам"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Проблемные товары»",
+        "params": {
+          "book": "итог",
+          "sheet": "Проблемные товары",
+          "rows": "проблемные"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w2",
+        "type": "excel.write_table",
+        "label": "Лист «Все возвраты»",
+        "params": {
+          "book": "итог",
+          "sheet": "Все возвраты",
+          "rows": "возвраты_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e1",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e2",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_w2"
+      },
+      {
+        "id": "e3",
+        "source": "out_w2",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e5",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "prod"
+      },
+      {
+        "id": "e6",
+        "source": "prod",
+        "sourceHandle": "out",
+        "target": "cls"
+      },
+      {
+        "id": "e7",
+        "source": "cls",
+        "sourceHandle": "out",
+        "target": "grp"
+      },
+      {
+        "id": "e8",
+        "source": "grp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e9",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

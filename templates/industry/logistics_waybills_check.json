@@ -1,0 +1,192 @@
+{
+  "name": "Транспортные накладные: проверка заполнения",
+  "category": "Логистика",
+  "description": "Проверяет реестр транспортных накладных перед закрытием периода: обязательные реквизиты, ИНН грузополучателя, вес в пределах грузоподъёмности машины. Ошибки — на отдельный лист с перечнем замечаний.",
+  "minutes_saved": 30,
+  "tags": [
+    "ТН",
+    "накладные",
+    "проверка",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр",
+        "default": "D:\\Логистика\\накладные.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Логистика\\проверка_тн.xlsx"
+      }
+    ],
+    "outputs": [
+      "ошибки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "wb_o",
+        "type": "excel.open",
+        "label": "Реестр накладных",
+        "params": {
+          "path": "{{ реестр }}",
+          "book": "тн"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "wb",
+        "type": "excel.read_table",
+        "label": "Реестр накладных: строки",
+        "params": {
+          "book": "тн",
+          "sheet": "Накладные",
+          "result": "накладные"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "chk",
+        "type": "core.python",
+        "label": "Проверить",
+        "params": {
+          "code": "from rpa_engine.banking import check_inn\nобязательные = ['Номер', 'Дата', 'Грузоотправитель', 'Грузополучатель', 'ИНН получателя', 'Госномер']\nверные, ошибки = [], []\nfor н in накладные:\n    замечания = [п for п in обязательные if not str(н.get(п) or '').strip()]\n    if str(н.get('ИНН получателя') or '').strip() and not check_inn(н['ИНН получателя']):\n        замечания.append('ИНН получателя неверный')\n    if float(н.get('Вес, т') or 0) > float(н.get('Грузоподъёмность, т') or 0):\n        замечания.append('перегруз')\n    (ошибки.append(dict(н, Замечания='; '.join(замечания))) if замечания else верные.append(н))"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Без замечаний»",
+        "params": {
+          "book": "итог",
+          "sheet": "Без замечаний",
+          "rows": "верные"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Замечания»",
+        "params": {
+          "book": "итог",
+          "sheet": "Замечания",
+          "rows": "ошибки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "wb_o",
+        "sourceHandle": "out",
+        "target": "wb"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "wb_o"
+      },
+      {
+        "id": "e5",
+        "source": "wb",
+        "sourceHandle": "out",
+        "target": "chk"
+      },
+      {
+        "id": "e6",
+        "source": "chk",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e7",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

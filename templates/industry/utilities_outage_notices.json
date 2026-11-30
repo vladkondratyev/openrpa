@@ -1,0 +1,201 @@
+{
+  "name": "Плановые отключения: уведомления жителям",
+  "category": "Энергетика и ЖКХ",
+  "description": "По графику плановых работ находит жителей затронутых домов и рассылает уведомления об отключении заранее — с датой, временем и причиной.",
+  "minutes_saved": 30,
+  "tags": [
+    "отключения",
+    "уведомления",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "график",
+        "default": "D:\\ЖКХ\\график_работ.xlsx"
+      },
+      {
+        "name": "жители",
+        "default": "D:\\ЖКХ\\жители.xlsx"
+      },
+      {
+        "name": "за_дней",
+        "default": 3
+      }
+    ],
+    "outputs": [
+      "письма"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl_o",
+        "type": "excel.open",
+        "label": "График работ",
+        "params": {
+          "path": "{{ график }}",
+          "book": "гр"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl",
+        "type": "excel.read_table",
+        "label": "График работ: строки",
+        "params": {
+          "book": "гр",
+          "sheet": "Работы",
+          "result": "работы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "rs_o",
+        "type": "excel.open",
+        "label": "Жители",
+        "params": {
+          "path": "{{ жители }}",
+          "book": "жит"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "rs",
+        "type": "excel.read_table",
+        "label": "Жители: строки",
+        "params": {
+          "book": "жит",
+          "sheet": "Жители",
+          "result": "жители_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "s",
+        "type": "core.python",
+        "label": "Кого уведомить",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nскоро = [р for р in работы if today() <= дата(р['Дата']) <= today() + datetime.timedelta(days=int(за_дней))]\nписьма = [{'кому': ж['Email'], 'р': р} for р in скоро for ж in жители_строки if ж['Адрес дома'] == р['Адрес дома'] and ж.get('Email')]"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждое уведомление",
+        "params": {
+          "collection": "письма",
+          "item": "п"
+        },
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Жителю",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ п['кому'] }}",
+          "subject": "Плановое отключение: {{ п['р']['Услуга'] }} {{ п['р']['Дата'] }}",
+          "body": "По адресу {{ п['р']['Адрес дома'] }} {{ п['р']['Дата'] }} с {{ п['р']['С'] }} до {{ п['р']['До'] }} будет отключено: {{ п['р']['Услуга'] }}. Причина: {{ п['р']['Причина'] }}."
+        },
+        "position": {
+          "x": 2020,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2350,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "pl_o",
+        "sourceHandle": "out",
+        "target": "pl"
+      },
+      {
+        "id": "e1",
+        "source": "rs_o",
+        "sourceHandle": "out",
+        "target": "rs"
+      },
+      {
+        "id": "e2",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "pl_o"
+      },
+      {
+        "id": "e3",
+        "source": "pl",
+        "sourceHandle": "out",
+        "target": "rs_o"
+      },
+      {
+        "id": "e4",
+        "source": "rs",
+        "sourceHandle": "out",
+        "target": "s"
+      },
+      {
+        "id": "e5",
+        "source": "s",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e6",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e7",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}

@@ -1,0 +1,239 @@
+{
+  "name": "Цены: сверка учётной системы с прайсом поставщика",
+  "category": "Ритейл",
+  "description": "Сравнивает закупочные цены в учёте с новым прайсом поставщика и розничные цены с минимальной наценкой: изменившиеся закупочные цены и товары с наценкой ниже порога — на отдельные листы.",
+  "minutes_saved": 40,
+  "tags": [
+    "цены",
+    "наценка",
+    "прайс",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "учёт",
+        "default": "D:\\Цены\\товары.xlsx"
+      },
+      {
+        "name": "прайс",
+        "default": "D:\\Цены\\прайс.xlsx"
+      },
+      {
+        "name": "мин_наценка",
+        "default": 20
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Цены\\сверка.xlsx"
+      }
+    ],
+    "outputs": [
+      "низкая_наценка"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "acc_o",
+        "type": "excel.open",
+        "label": "Цены в учёте",
+        "params": {
+          "path": "{{ учёт }}",
+          "book": "уч"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "acc",
+        "type": "excel.read_table",
+        "label": "Цены в учёте: строки",
+        "params": {
+          "book": "уч",
+          "sheet": "Товары",
+          "result": "товары"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "pr_o",
+        "type": "excel.open",
+        "label": "Прайс поставщика",
+        "params": {
+          "path": "{{ прайс }}",
+          "book": "пр"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "pr",
+        "type": "excel.read_table",
+        "label": "Прайс поставщика: строки",
+        "params": {
+          "book": "пр",
+          "sheet": "Прайс",
+          "result": "прайс_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "cmp",
+        "type": "core.python",
+        "label": "Сверить",
+        "params": {
+          "code": "прайс_по = {str(п['Артикул']): float(п['Цена']) for п in прайс_строки}\nизменились, низкая_наценка = [], []\nfor т in товары:\n    закуп = прайс_по.get(str(т['Артикул']), float(т['Закупка']))\n    if abs(закуп - float(т['Закупка'])) > 0.005:\n        изменились.append({'Артикул': т['Артикул'], 'Товар': т['Товар'], 'Было': float(т['Закупка']), 'Стало': закуп})\n    наценка = round((float(т['Розница']) - закуп) / закуп * 100, 1) if закуп else 0\n    if наценка < float(мин_наценка):\n        низкая_наценка.append({'Артикул': т['Артикул'], 'Товар': т['Товар'], 'Закупка': закуп, 'Розница': float(т['Розница']), 'Наценка, %': наценка})"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Изменились цены»",
+        "params": {
+          "book": "итог",
+          "sheet": "Изменились цены",
+          "rows": "изменились"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Наценка ниже порога»",
+        "params": {
+          "book": "итог",
+          "sheet": "Наценка ниже порога",
+          "rows": "низкая_наценка"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "acc_o",
+        "sourceHandle": "out",
+        "target": "acc"
+      },
+      {
+        "id": "e1",
+        "source": "pr_o",
+        "sourceHandle": "out",
+        "target": "pr"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e4",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e5",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "acc_o"
+      },
+      {
+        "id": "e6",
+        "source": "acc",
+        "sourceHandle": "out",
+        "target": "pr_o"
+      },
+      {
+        "id": "e7",
+        "source": "pr",
+        "sourceHandle": "out",
+        "target": "cmp"
+      },
+      {
+        "id": "e8",
+        "source": "cmp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e9",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

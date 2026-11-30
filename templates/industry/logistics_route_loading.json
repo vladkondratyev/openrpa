@@ -1,0 +1,235 @@
+{
+  "name": "Рейсы: распределение заказов по машинам",
+  "category": "Логистика",
+  "description": "Распределяет заказы на доставку по машинам с учётом зоны доставки и грузоподъёмности (сначала крупные заказы), формирует маршрутные листы и список заказов, которые не поместились.",
+  "minutes_saved": 45,
+  "tags": [
+    "маршруты",
+    "загрузка",
+    "доставка",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "заказы",
+        "default": "D:\\Доставка\\заказы.xlsx"
+      },
+      {
+        "name": "машины",
+        "default": "D:\\Доставка\\машины.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Доставка\\рейсы.xlsx"
+      }
+    ],
+    "outputs": [
+      "не_вошли"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "or_o",
+        "type": "excel.open",
+        "label": "Заказы",
+        "params": {
+          "path": "{{ заказы }}",
+          "book": "зак"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "or",
+        "type": "excel.read_table",
+        "label": "Заказы: строки",
+        "params": {
+          "book": "зак",
+          "sheet": "Заказы",
+          "result": "заказы_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "tr_o",
+        "type": "excel.open",
+        "label": "Машины",
+        "params": {
+          "path": "{{ машины }}",
+          "book": "маш"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "tr",
+        "type": "excel.read_table",
+        "label": "Машины: строки",
+        "params": {
+          "book": "маш",
+          "sheet": "Машины",
+          "result": "машины_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Распределить",
+        "params": {
+          "code": "свободно = {м['Машина']: float(м['Грузоподъёмность, кг']) for м in машины_строки}\nзона = {м['Машина']: м['Зона'] for м in машины_строки}\nлисты, не_вошли = [], []\nfor з in sorted(заказы_строки, key=lambda з: -float(з['Вес, кг'])):\n    м = next((м for м in свободно if зона[м] == з['Зона'] and свободно[м] >= float(з['Вес, кг'])), None)\n    if м is None:\n        не_вошли.append(з)\n        continue\n    свободно[м] -= float(з['Вес, кг'])\n    листы.append(dict(з, Машина=м))\nлисты.sort(key=lambda з: (з['Машина'], з['Адрес']))"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Маршрутные листы»",
+        "params": {
+          "book": "итог",
+          "sheet": "Маршрутные листы",
+          "rows": "листы"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Не вошли»",
+        "params": {
+          "book": "итог",
+          "sheet": "Не вошли",
+          "rows": "не_вошли"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "or_o",
+        "sourceHandle": "out",
+        "target": "or"
+      },
+      {
+        "id": "e1",
+        "source": "tr_o",
+        "sourceHandle": "out",
+        "target": "tr"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e4",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e5",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "or_o"
+      },
+      {
+        "id": "e6",
+        "source": "or",
+        "sourceHandle": "out",
+        "target": "tr_o"
+      },
+      {
+        "id": "e7",
+        "source": "tr",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e8",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e9",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

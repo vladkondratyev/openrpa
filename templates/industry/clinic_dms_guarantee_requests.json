@@ -1,0 +1,154 @@
+{
+  "name": "ДМС: запросы гарантийных писем страховщикам",
+  "category": "Медицина",
+  "description": "Группирует записи пациентов по ДМС по страховым компаниям и отправляет каждой один запрос гарантийного письма: номер полиса и коды услуг, без диагнозов.",
+  "minutes_saved": 30,
+  "tags": [
+    "ДМС",
+    "гарантийные письма",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "записи",
+        "default": "D:\\ДМС\\записи.xlsx"
+      }
+    ],
+    "outputs": [
+      "запросы"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ap_o",
+        "type": "excel.open",
+        "label": "Записи ДМС",
+        "params": {
+          "path": "{{ записи }}",
+          "book": "дмс"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ap",
+        "type": "excel.read_table",
+        "label": "Записи ДМС: строки",
+        "params": {
+          "book": "дмс",
+          "sheet": "Записи",
+          "result": "записи_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "g",
+        "type": "core.python",
+        "label": "По страховщикам",
+        "params": {
+          "code": "запросы = {}\nfor з in записи_строки:\n    if str(з.get('Гарантийное письмо') or '').lower() != 'есть':\n        запросы.setdefault(з['Страховщик Email'], []).append(з)\nстраховщики = sorted(запросы)"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый страховщик",
+        "params": {
+          "collection": "страховщики",
+          "item": "кому"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Запрос",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ кому }}",
+          "subject": "Запрос гарантийных писем ({{ len(запросы[кому]) }})",
+          "body": "Просим согласовать оказание услуг:\n{{ '\\n'.join(f\"полис {з['Полис ДМС']}: услуга {з['Код услуги']} на {з['Дата']}\" for з in запросы[кому]) }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ap_o",
+        "sourceHandle": "out",
+        "target": "ap"
+      },
+      {
+        "id": "e1",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ap_o"
+      },
+      {
+        "id": "e2",
+        "source": "ap",
+        "sourceHandle": "out",
+        "target": "g"
+      },
+      {
+        "id": "e3",
+        "source": "g",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}

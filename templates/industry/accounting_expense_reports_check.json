@@ -1,0 +1,200 @@
+{
+  "name": "Авансовые отчёты: проверка по политике",
+  "category": "Бухгалтерия и HR",
+  "description": "Проверяет строки авансовых отчётов по корпоративной политике: лимиты по статьям, суточные по дням командировки, наличие чека. Нарушения — бухгалтеру на разбор, остальные — к утверждению.",
+  "minutes_saved": 40,
+  "tags": [
+    "авансовые отчёты",
+    "командировки",
+    "лимиты",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "отчёты",
+        "default": "D:\\Финансы\\авансовые.xlsx"
+      },
+      {
+        "name": "лимиты_по_статьям",
+        "default": "Гостиница=7000, Такси=1500, Питание=1000"
+      },
+      {
+        "name": "суточные",
+        "default": 700
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Финансы\\проверка_ао.xlsx"
+      }
+    ],
+    "outputs": [
+      "нарушения"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ex_o",
+        "type": "excel.open",
+        "label": "Авансовые отчёты",
+        "params": {
+          "path": "{{ отчёты }}",
+          "book": "ао"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ex",
+        "type": "excel.read_table",
+        "label": "Авансовые отчёты: строки",
+        "params": {
+          "book": "ао",
+          "sheet": "Расходы",
+          "result": "расходы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Проверить",
+        "params": {
+          "code": "лимиты = {к.strip(): float(в) for к, в in (x.split('=') for x in str(лимиты_по_статьям).split(','))}\nнарушения, к_утверждению = [], []\nfor р in расходы:\n    з = []\n    сумма = float(р['Сумма'])\n    if р['Статья'] == 'Суточные':\n        if сумма > float(суточные) * int(р.get('Дней') or 1):\n            з.append('суточные выше нормы')\n    elif р['Статья'] in лимиты and сумма > лимиты[р['Статья']]:\n        з.append(f\"выше лимита {лимиты[р['Статья']]:.0f}\")\n    if р['Статья'] != 'Суточные' and str(р.get('Чек') or '').lower() != 'да':\n        з.append('нет чека')\n    (нарушения.append(dict(р, Замечания='; '.join(з))) if з else к_утверждению.append(р))"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «К утверждению»",
+        "params": {
+          "book": "итог",
+          "sheet": "К утверждению",
+          "rows": "к_утверждению"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Нарушения»",
+        "params": {
+          "book": "итог",
+          "sheet": "Нарушения",
+          "rows": "нарушения"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ex_o",
+        "sourceHandle": "out",
+        "target": "ex"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ex_o"
+      },
+      {
+        "id": "e5",
+        "source": "ex",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e6",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e7",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

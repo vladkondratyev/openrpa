@@ -1,0 +1,214 @@
+{
+  "name": "Акт сверки: поиск расхождений с контрагентом",
+  "category": "Бухгалтерия и HR",
+  "description": "Сравнивает акт сверки от контрагента с данными учёта по номерам документов: документ есть только у одной стороны или суммы расходятся — в отчёт с итоговым сальдо по обеим сторонам.",
+  "minutes_saved": 60,
+  "tags": [
+    "акт сверки",
+    "контрагенты",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "учёт",
+        "default": "D:\\Сверки\\наш_учёт.xlsx"
+      },
+      {
+        "name": "акт",
+        "default": "D:\\Сверки\\акт_контрагента.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Сверки\\расхождения.xlsx"
+      }
+    ],
+    "outputs": [
+      "сальдо"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "our_o",
+        "type": "excel.open",
+        "label": "Наш учёт",
+        "params": {
+          "path": "{{ учёт }}",
+          "book": "наш"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "our",
+        "type": "excel.read_table",
+        "label": "Наш учёт: строки",
+        "params": {
+          "book": "наш",
+          "sheet": "Документы",
+          "result": "наши"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "their_o",
+        "type": "excel.open",
+        "label": "Акт контрагента",
+        "params": {
+          "path": "{{ акт }}",
+          "book": "их"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "their",
+        "type": "excel.read_table",
+        "label": "Акт контрагента: строки",
+        "params": {
+          "book": "их",
+          "sheet": "Документы",
+          "result": "их_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "cmp",
+        "type": "core.python",
+        "label": "Сверить",
+        "params": {
+          "code": "def ключ(д):\n    return re.sub(r'\\s+', '', str(д['Документ'])).upper()\nн = {ключ(д): float(д['Сумма']) for д in наши}\nк = {ключ(д): float(д['Сумма']) for д in их_строки}\nрасхождения = []\nfor д in sorted(set(н) | set(к)):\n    if д not in к:\n        расхождения.append({'Документ': д, 'У нас': н[д], 'У контрагента': '', 'Причина': 'нет у контрагента'})\n    elif д not in н:\n        расхождения.append({'Документ': д, 'У нас': '', 'У контрагента': к[д], 'Причина': 'нет в нашем учёте'})\n    elif abs(н[д] - к[д]) > 0.005:\n        расхождения.append({'Документ': д, 'У нас': н[д], 'У контрагента': к[д], 'Причина': 'разные суммы'})\nсальдо = {'у_нас': round(sum(н.values()), 2), 'у_контрагента': round(sum(к.values()), 2)}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Расхождения»",
+        "params": {
+          "book": "итог",
+          "sheet": "Расхождения",
+          "rows": "расхождения"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "our_o",
+        "sourceHandle": "out",
+        "target": "our"
+      },
+      {
+        "id": "e1",
+        "source": "their_o",
+        "sourceHandle": "out",
+        "target": "their"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "our_o"
+      },
+      {
+        "id": "e5",
+        "source": "our",
+        "sourceHandle": "out",
+        "target": "their_o"
+      },
+      {
+        "id": "e6",
+        "source": "their",
+        "sourceHandle": "out",
+        "target": "cmp"
+      },
+      {
+        "id": "e7",
+        "source": "cmp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

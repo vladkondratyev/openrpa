@@ -1,0 +1,159 @@
+{
+  "name": "Маркетплейсы: выгрузка остатков с резервом",
+  "category": "Ритейл",
+  "description": "Готовит файлы остатков для загрузки на маркетплейсы: вычитает страховой резерв, не выставляет отрицательные остатки и учитывает товары, снятые с продажи. По файлу на площадку.",
+  "minutes_saved": 25,
+  "tags": [
+    "маркетплейсы",
+    "остатки",
+    "CSV"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "остатки_файл",
+        "default": "D:\\Склад\\остатки.xlsx"
+      },
+      {
+        "name": "резерв",
+        "default": 2
+      },
+      {
+        "name": "площадки_список",
+        "default": "ozon, wb, ym"
+      },
+      {
+        "name": "папка",
+        "default": "D:\\Маркетплейсы\\остатки"
+      }
+    ],
+    "outputs": [
+      "выгрузки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "st_o",
+        "type": "excel.open",
+        "label": "Остатки склада",
+        "params": {
+          "path": "{{ остатки_файл }}",
+          "book": "ост"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "st",
+        "type": "excel.read_table",
+        "label": "Остатки склада: строки",
+        "params": {
+          "book": "ост",
+          "sheet": "Остатки",
+          "result": "остатки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "calc",
+        "type": "core.python",
+        "label": "Рассчитать",
+        "params": {
+          "code": "площадки = [п.strip() for п in str(площадки_список).split(',') if п.strip()]\nвыгрузки = []\nfor пл in площадки:\n    строки = []\n    for т in остатки:\n        снят = str(т.get('Снят с продажи') or '').strip().lower() in ('да', '1', 'true')\n        кол = 0 if снят else max(0, int(float(т['Остаток'])) - int(резерв))\n        строки.append({'Артикул': т['Артикул'], 'Остаток': кол})\n    выгрузки.append({'файл': os.path.join(папка, f'остатки_{пл}.csv'), 'строки': строки})"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждая площадка",
+        "params": {
+          "collection": "выгрузки",
+          "item": "в"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Файл площадки",
+        "params": {
+          "path": "{{ в['файл'] }}",
+          "rows": "{{ в['строки'] }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "st_o",
+        "sourceHandle": "out",
+        "target": "st"
+      },
+      {
+        "id": "e1",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "st_o"
+      },
+      {
+        "id": "e2",
+        "source": "st",
+        "sourceHandle": "out",
+        "target": "calc"
+      },
+      {
+        "id": "e3",
+        "source": "calc",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "csv"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}

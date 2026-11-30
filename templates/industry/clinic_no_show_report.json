@@ -1,0 +1,191 @@
+{
+  "name": "Неявки пациентов: отчёт и список для обзвона",
+  "category": "Медицина",
+  "description": "Считает долю неявок по врачам и отделениям за период и формирует список пациентов для обзвона и повторной записи — только контакт и время, без медицинских сведений.",
+  "minutes_saved": 30,
+  "tags": [
+    "неявки",
+    "расписание",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "записи",
+        "default": "D:\\Клиника\\записи_месяц.xlsx"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Клиника\\неявки.xlsx"
+      }
+    ],
+    "outputs": [
+      "доли"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ap_o",
+        "type": "excel.open",
+        "label": "Записи за период",
+        "params": {
+          "path": "{{ записи }}",
+          "book": "зап"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ap",
+        "type": "excel.read_table",
+        "label": "Записи за период: строки",
+        "params": {
+          "book": "зап",
+          "sheet": "Записи",
+          "result": "записи_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Посчитать",
+        "params": {
+          "code": "for з in записи_строки:\n    з['Неявка'] = 1 if str(з['Статус']) == 'Не пришёл' else 0\n    з['Записей'] = 1\nпо_врачам = {}\nfor з in записи_строки:\n    в = по_врачам.setdefault(з['Врач'], [0, 0])\n    в[0] += 1\n    в[1] += з['Неявка']\nдоли = [{'Врач': к, 'Записей': в[0], 'Неявок': в[1], 'Доля, %': round(в[1] / в[0] * 100, 1)} for к, в in sorted(по_врачам.items())]\nобзвон = [{'Пациент': з['Пациент'], 'Телефон': з['Телефон'], 'Врач': з['Врач'], 'Была запись': з['Дата']} for з in записи_строки if з['Неявка']]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «По врачам»",
+        "params": {
+          "book": "итог",
+          "sheet": "По врачам",
+          "rows": "доли"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Обзвон»",
+        "params": {
+          "book": "итог",
+          "sheet": "Обзвон",
+          "rows": "обзвон"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ap_o",
+        "sourceHandle": "out",
+        "target": "ap"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ap_o"
+      },
+      {
+        "id": "e5",
+        "source": "ap",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e6",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e7",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

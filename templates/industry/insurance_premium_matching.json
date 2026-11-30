@@ -1,0 +1,215 @@
+{
+  "name": "Премии: разноска поступлений по полисам",
+  "category": "Страхование",
+  "description": "Разносит поступившие страховые премии из банковской выписки по полисам: ищет номер полиса в назначении платежа, сверяет сумму с начисленной премией. Неопознанные и недоплаты — на ручной разбор.",
+  "minutes_saved": 45,
+  "tags": [
+    "премии",
+    "выписка",
+    "разноска",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "выписка",
+        "default": "D:\\Премии\\выписка.csv"
+      },
+      {
+        "name": "премии",
+        "default": "D:\\Премии\\начисления.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Премии\\разноска.xlsx"
+      }
+    ],
+    "outputs": [
+      "итог"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Выписка",
+        "params": {
+          "path": "{{ выписка }}",
+          "result": "платежи"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "pol_o",
+        "type": "excel.open",
+        "label": "Начисленные премии",
+        "params": {
+          "path": "{{ премии }}",
+          "book": "прем"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "pol",
+        "type": "excel.read_table",
+        "label": "Начисленные премии: строки",
+        "params": {
+          "book": "прем",
+          "sheet": "Премии",
+          "result": "премии_строки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "m",
+        "type": "core.python",
+        "label": "Разнести",
+        "params": {
+          "code": "к_полису = {str(п['Полис']).upper(): п for п in премии_строки}\nразнесено, разбор = [], []\nfor пл in платежи:\n    номера = [н for н in re.findall(r'[A-ZА-Я]{2,4}-?\\d{4,}', str(пл['Назначение']).upper()) if н in к_полису]\n    if not номера:\n        разбор.append(dict(пл, Причина='полис не найден в назначении'))\n        continue\n    п = к_полису[номера[0]]\n    разница = round(float(пл['Сумма']) - float(п['Премия']), 2)\n    if разница < 0:\n        разбор.append(dict(пл, Полис=номера[0], Причина=f'недоплата {-разница}'))\n    else:\n        разнесено.append(dict(пл, Полис=номера[0], Переплата=разница))\nитог = {'разнесено': len(разнесено), 'разбор': len(разбор)}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Разнесено»",
+        "params": {
+          "book": "итог",
+          "sheet": "Разнесено",
+          "rows": "разнесено"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Разбор»",
+        "params": {
+          "book": "итог",
+          "sheet": "Разбор",
+          "rows": "разбор"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "pol_o",
+        "sourceHandle": "out",
+        "target": "pol"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e5",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "pol_o"
+      },
+      {
+        "id": "e6",
+        "source": "pol",
+        "sourceHandle": "out",
+        "target": "m"
+      },
+      {
+        "id": "e7",
+        "source": "m",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

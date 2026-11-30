@@ -1,0 +1,258 @@
+{
+  "name": "Материалы: потребность и дефицит по плану",
+  "category": "Производство",
+  "description": "Разворачивает план выпуска по спецификациям (нормы расхода), сравнивает потребность с остатками склада и формирует список дефицита для закупок.",
+  "minutes_saved": 60,
+  "tags": [
+    "MRP",
+    "спецификации",
+    "дефицит",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "план",
+        "default": "D:\\Производство\\план.xlsx"
+      },
+      {
+        "name": "спецификации",
+        "default": "D:\\Производство\\нормы.xlsx"
+      },
+      {
+        "name": "остатки",
+        "default": "D:\\Производство\\остатки.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Производство\\дефицит.xlsx"
+      }
+    ],
+    "outputs": [
+      "дефицит"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl_o",
+        "type": "excel.open",
+        "label": "План выпуска",
+        "params": {
+          "path": "{{ план }}",
+          "book": "план"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl",
+        "type": "excel.read_table",
+        "label": "План выпуска: строки",
+        "params": {
+          "book": "план",
+          "sheet": "План",
+          "result": "план_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "bom_o",
+        "type": "excel.open",
+        "label": "Спецификации",
+        "params": {
+          "path": "{{ спецификации }}",
+          "book": "сп"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "bom",
+        "type": "excel.read_table",
+        "label": "Спецификации: строки",
+        "params": {
+          "book": "сп",
+          "sheet": "Нормы",
+          "result": "нормы"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "st_o",
+        "type": "excel.open",
+        "label": "Остатки",
+        "params": {
+          "path": "{{ остатки }}",
+          "book": "ост"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "st",
+        "type": "excel.read_table",
+        "label": "Остатки: строки",
+        "params": {
+          "book": "ост",
+          "sheet": "Остатки",
+          "result": "остатки"
+        },
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      },
+      {
+        "id": "mrp",
+        "type": "core.python",
+        "label": "Потребность",
+        "params": {
+          "code": "потребность = {}\nfor п in план_строки:\n    for н in нормы:\n        if н['Изделие'] == п['Изделие']:\n            потребность[н['Материал']] = потребность.get(н['Материал'], 0) + float(н['Норма']) * float(п['Количество'])\nесть = {о['Материал']: float(о['Остаток']) for о in остатки}\nдефицит = [{'Материал': м, 'Потребность': round(к, 3), 'Остаток': есть.get(м, 0), 'Заказать': round(к - есть.get(м, 0), 3)}\n           for м, к in sorted(потребность.items()) if к > есть.get(м, 0)]"
+        },
+        "position": {
+          "x": 2350,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Дефицит»",
+        "params": {
+          "book": "итог",
+          "sheet": "Дефицит",
+          "rows": "дефицит"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "pl_o",
+        "sourceHandle": "out",
+        "target": "pl"
+      },
+      {
+        "id": "e1",
+        "source": "bom_o",
+        "sourceHandle": "out",
+        "target": "bom"
+      },
+      {
+        "id": "e2",
+        "source": "st_o",
+        "sourceHandle": "out",
+        "target": "st"
+      },
+      {
+        "id": "e3",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e4",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e5",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "pl_o"
+      },
+      {
+        "id": "e6",
+        "source": "pl",
+        "sourceHandle": "out",
+        "target": "bom_o"
+      },
+      {
+        "id": "e7",
+        "source": "bom",
+        "sourceHandle": "out",
+        "target": "st_o"
+      },
+      {
+        "id": "e8",
+        "source": "st",
+        "sourceHandle": "out",
+        "target": "mrp"
+      },
+      {
+        "id": "e9",
+        "source": "mrp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e10",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

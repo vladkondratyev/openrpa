@@ -1,0 +1,262 @@
+{
+  "name": "Агенты: расчёт комиссии и отчёты",
+  "category": "Страхование",
+  "description": "Считает агентское вознаграждение по оплаченным полисам и ставкам видов страхования, сохраняет сводку и отправляет каждому агенту его отчёт.",
+  "minutes_saved": 60,
+  "tags": [
+    "агенты",
+    "комиссия",
+    "почта",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "продажи",
+        "default": "D:\\Агенты\\полисы.xlsx"
+      },
+      {
+        "name": "ставки_по_видам",
+        "default": "ОСАГО=5, КАСКО=12, Имущество=15"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Агенты\\комиссии.xlsx"
+      }
+    ],
+    "outputs": [
+      "сводка"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "sl_o",
+        "type": "excel.open",
+        "label": "Продажи",
+        "params": {
+          "path": "{{ продажи }}",
+          "book": "прод"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "sl",
+        "type": "excel.read_table",
+        "label": "Продажи: строки",
+        "params": {
+          "book": "прод",
+          "sheet": "Полисы",
+          "result": "полисы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Рассчитать",
+        "params": {
+          "code": "ставки = {к.strip(): float(в) for к, в in (x.split('=') for x in str(ставки_по_видам).split(','))}\nстроки = [dict(п, Комиссия=round(float(п['Премия']) * ставки.get(п['Вид'], 0) / 100, 2)) for п in полисы if п['Оплачен'] == 'да']\nагенты = {}\nfor с in строки:\n    агенты.setdefault(с['Агент Email'], []).append(с)\nсписок = sorted(агенты)"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "g",
+        "type": "table.group_sum",
+        "label": "По агентам",
+        "params": {
+          "rows": "строки",
+          "by": "Агент",
+          "sum": "Комиссия",
+          "result": "сводка"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Сводка»",
+        "params": {
+          "book": "итог",
+          "sheet": "Сводка",
+          "rows": "сводка"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Полисы»",
+        "params": {
+          "book": "итог",
+          "sheet": "Полисы",
+          "rows": "строки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый агент",
+        "params": {
+          "collection": "список",
+          "item": "кому"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Отчёт агенту",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ кому }}",
+          "subject": "Агентское вознаграждение за период",
+          "body": "Полисов: {{ len(агенты[кому]) }}, вознаграждение: {{ round(sum(с['Комиссия'] for с in агенты[кому]), 2) }} ₽.\n{{ '\\n'.join(f\"{с['Полис']} — {с['Вид']} — {с['Комиссия']}\" for с in агенты[кому]) }}"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "sl_o",
+        "sourceHandle": "out",
+        "target": "sl"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "sl_o"
+      },
+      {
+        "id": "e5",
+        "source": "sl",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e6",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "g"
+      },
+      {
+        "id": "e7",
+        "source": "g",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e9",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e10",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}

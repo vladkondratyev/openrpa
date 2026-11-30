@@ -1,0 +1,185 @@
+{
+  "name": "Поставщики: контроль сроков поставки",
+  "category": "Производство",
+  "description": "Проверяет открытые заказы поставщикам: по просроченным отправляет поставщику запрос новой даты, по критичным для производства — сводку снабженцу.",
+  "minutes_saved": 30,
+  "tags": [
+    "поставщики",
+    "заказы",
+    "сроки",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "заказы",
+        "default": "D:\\Снабжение\\заказы.xlsx"
+      },
+      {
+        "name": "снабжение",
+        "default": "supply@company.local"
+      }
+    ],
+    "outputs": [
+      "просрочено"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "po_o",
+        "type": "excel.open",
+        "label": "Заказы поставщикам",
+        "params": {
+          "path": "{{ заказы }}",
+          "book": "зак"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "po",
+        "type": "excel.read_table",
+        "label": "Заказы поставщикам: строки",
+        "params": {
+          "book": "зак",
+          "sheet": "Заказы",
+          "result": "заказы_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "s",
+        "type": "core.python",
+        "label": "Просрочки",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nпросрочено = [з for з in заказы_строки if з['Статус'] != 'Поставлен' and дата(з['Дата поставки']) < today()]\nкритичные = [з for з in просрочено if str(з.get('Критично') or '').lower() == 'да']"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждая просрочка",
+        "params": {
+          "collection": "просрочено",
+          "item": "з"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Поставщику",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ з['Поставщик Email'] }}",
+          "subject": "Заказ {{ з['Заказ'] }}: просрочена поставка",
+          "body": "Поставка по заказу {{ з['Заказ'] }} ({{ з['Материал'] }}) ожидалась {{ з['Дата поставки'] }}. Сообщите, пожалуйста, новую дату."
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "sum",
+        "type": "email.send",
+        "label": "Снабженцу",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ снабжение }}",
+          "subject": "Критичные просрочки поставок: {{ len(критичные) }}",
+          "body": "{{ '\\n'.join(f\"{з['Заказ']} — {з['Материал']} — {з['Дата поставки']}\" for з in критичные) or 'Критичных нет' }}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "po_o",
+        "sourceHandle": "out",
+        "target": "po"
+      },
+      {
+        "id": "e1",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "po_o"
+      },
+      {
+        "id": "e2",
+        "source": "po",
+        "sourceHandle": "out",
+        "target": "s"
+      },
+      {
+        "id": "e3",
+        "source": "s",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "sum"
+      },
+      {
+        "id": "e6",
+        "source": "sum",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

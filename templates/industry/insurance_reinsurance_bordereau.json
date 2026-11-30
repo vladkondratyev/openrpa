@@ -1,0 +1,187 @@
+{
+  "name": "Перестрахование: бордеро по договору",
+  "category": "Страхование",
+  "description": "Отбирает полисы, подпадающие под договор перестрахования (вид, период, превышение собственного удержания), считает переданную сумму и премию и сохраняет бордеро в Excel.",
+  "minutes_saved": 90,
+  "tags": [
+    "перестрахование",
+    "бордеро",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "портфель",
+        "default": "D:\\Перестрахование\\портфель.xlsx"
+      },
+      {
+        "name": "виды",
+        "default": "Имущество, Грузы"
+      },
+      {
+        "name": "период_с",
+        "default": "01.10.2026"
+      },
+      {
+        "name": "период_по",
+        "default": "31.12.2026"
+      },
+      {
+        "name": "удержание",
+        "default": 50000000
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Перестрахование\\бордеро.xlsx"
+      }
+    ],
+    "outputs": [
+      "итог"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl_o",
+        "type": "excel.open",
+        "label": "Портфель",
+        "params": {
+          "path": "{{ портфель }}",
+          "book": "порт"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "pl",
+        "type": "excel.read_table",
+        "label": "Портфель: строки",
+        "params": {
+          "book": "порт",
+          "sheet": "Полисы",
+          "result": "полисы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "b",
+        "type": "core.python",
+        "label": "Бордеро",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nвиды_дог = [в.strip() for в in str(виды).split(',')]\nс, по = дата(период_с), дата(период_по)\nбордеро = []\nfor п in полисы:\n    if п['Вид'] in виды_дог and с <= дата(п['Начало']) <= по and float(п['Страховая сумма']) > float(удержание):\n        доля = (float(п['Страховая сумма']) - float(удержание)) / float(п['Страховая сумма'])\n        бордеро.append({'Полис': п['Полис'], 'Вид': п['Вид'], 'Страховая сумма': float(п['Страховая сумма']),\n                        'Передано': round(float(п['Страховая сумма']) - float(удержание), 2),\n                        'Премия перестраховщику': round(float(п['Премия']) * доля, 2)})\nитог = {'полисов': len(бордеро), 'премия': round(sum(б['Премия перестраховщику'] for б in бордеро), 2)}"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Бордеро»",
+        "params": {
+          "book": "итог",
+          "sheet": "Бордеро",
+          "rows": "бордеро"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "pl_o",
+        "sourceHandle": "out",
+        "target": "pl"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e3",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "pl_o"
+      },
+      {
+        "id": "e4",
+        "source": "pl",
+        "sourceHandle": "out",
+        "target": "b"
+      },
+      {
+        "id": "e5",
+        "source": "b",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e6",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

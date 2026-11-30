@@ -1,0 +1,136 @@
+{
+  "name": "Платёжные агенты: сверка с биллингом",
+  "category": "Телеком",
+  "description": "Сверяет реестры платёжных агентов с платежами, зачисленными в биллинг, по номеру транзакции: не зачислено, зачислено без реестра, разные суммы.",
+  "minutes_saved": 60,
+  "tags": [
+    "биллинг",
+    "платежи",
+    "сверка",
+    "CSV"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр_агента",
+        "default": "D:\\Биллинг\\агент.csv"
+      },
+      {
+        "name": "биллинг",
+        "default": "D:\\Биллинг\\биллинг.csv"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Биллинг\\расхождения.csv"
+      }
+    ],
+    "outputs": [
+      "расхождения"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ag",
+        "type": "files.read_csv",
+        "label": "Реестр агента",
+        "params": {
+          "path": "{{ реестр_агента }}",
+          "result": "агент"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "bl",
+        "type": "files.read_csv",
+        "label": "Выгрузка биллинга",
+        "params": {
+          "path": "{{ биллинг }}",
+          "result": "биллинг_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Сверить",
+        "params": {
+          "code": "а = {с['Транзакция']: float(с['Сумма']) for с in агент}\nб = {с['Транзакция']: float(с['Сумма']) for с in биллинг_строки}\nрасхождения = [{'Транзакция': т, 'Агент': а.get(т, ''), 'Биллинг': б.get(т, ''),\n                'Причина': 'не зачислено' if т not in б else 'нет в реестре агента' if т not in а else 'разные суммы'}\n               for т in sorted(set(а) | set(б)) if т not in а or т not in б or abs(а[т] - б[т]) > 0.005]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Расхождения",
+        "params": {
+          "path": "{{ результат }}",
+          "rows": "расхождения"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ag"
+      },
+      {
+        "id": "e1",
+        "source": "ag",
+        "sourceHandle": "out",
+        "target": "bl"
+      },
+      {
+        "id": "e2",
+        "source": "bl",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e3",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "csv"
+      },
+      {
+        "id": "e4",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

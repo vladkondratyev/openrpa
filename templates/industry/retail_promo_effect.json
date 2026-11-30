@@ -1,0 +1,164 @@
+{
+  "name": "Акции: эффект промо по товарам",
+  "category": "Ритейл",
+  "description": "Сравнивает среднедневные продажи товаров в период акции с периодом до неё и считает прирост количества и выручки — чтобы понять, какие акции окупаются.",
+  "minutes_saved": 40,
+  "tags": [
+    "промо",
+    "акции",
+    "продажи",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "продажи",
+        "default": "D:\\Промо\\продажи.csv"
+      },
+      {
+        "name": "до_с",
+        "default": "01.11.2026"
+      },
+      {
+        "name": "акция_с",
+        "default": "15.11.2026"
+      },
+      {
+        "name": "акция_по",
+        "default": "28.11.2026"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Промо\\эффект.xlsx"
+      }
+    ],
+    "outputs": [
+      "эффект"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Продажи по дням",
+        "params": {
+          "path": "{{ продажи }}",
+          "result": "продажи_строки"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Эффект",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nа_с, а_по, д_с = дата(акция_с), дата(акция_по), дата(до_с)\nдн_а = (а_по - а_с).days + 1\nдн_д = (а_с - д_с).days\nт = {}\nfor с in продажи_строки:\n    д = дата(с['Дата'])\n    к = т.setdefault(с['Артикул'], {'до': 0.0, 'акция': 0.0, 'выр_до': 0.0, 'выр_акция': 0.0})\n    if а_с <= д <= а_по:\n        к['акция'] += float(с['Количество']); к['выр_акция'] += float(с['Выручка'])\n    elif д_с <= д < а_с:\n        к['до'] += float(с['Количество']); к['выр_до'] += float(с['Выручка'])\nэффект = []\nfor а, к in sorted(т.items()):\n    до, ак = к['до'] / дн_д, к['акция'] / дн_а\n    эффект.append({'Артикул': а, 'В день до': round(до, 2), 'В день в акции': round(ак, 2),\n                   'Прирост, %': round((ак - до) / до * 100, 1) if до else None,\n                   'Выручка в день до': round(к['выр_до'] / дн_д, 2), 'Выручка в день в акции': round(к['выр_акция'] / дн_а, 2)})"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Эффект»",
+        "params": {
+          "book": "итог",
+          "sheet": "Эффект",
+          "rows": "эффект"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e1",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e2",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e3",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e4",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e5",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

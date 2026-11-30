@@ -1,0 +1,324 @@
+{
+  "name": "Свод отчётов подразделений",
+  "category": "Госсектор",
+  "description": "Собирает однотипные отчёты подразделений из папки, проверяет, что прислали все, суммирует показатели в сводную форму и сообщает, кто не сдал отчёт.",
+  "minutes_saved": 60,
+  "tags": [
+    "отчётность",
+    "свод",
+    "Excel",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "папка",
+        "default": "D:\\Отчёты\\декабрь"
+      },
+      {
+        "name": "подразделения",
+        "default": "Отдел 1, Отдел 2, Отдел 3"
+      },
+      {
+        "name": "свод_файл",
+        "default": "D:\\Отчёты\\свод.xlsx"
+      },
+      {
+        "name": "кому",
+        "default": "head@company.local"
+      }
+    ],
+    "outputs": [
+      "не_сдали"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "files.list",
+        "label": "Отчёты",
+        "params": {
+          "folder": "{{ папка }}",
+          "pattern": "*.xlsx",
+          "result": "файлы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "init",
+        "type": "core.set_variable",
+        "label": "Строки",
+        "params": {
+          "name": "строки",
+          "value": "{{ [] }}"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый файл",
+        "params": {
+          "collection": "файлы",
+          "item": "файл"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "op",
+        "type": "excel.open",
+        "label": "Открыть",
+        "params": {
+          "path": "{{ файл }}",
+          "book": "отч"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "rd",
+        "type": "excel.read_table",
+        "label": "Прочитать",
+        "params": {
+          "book": "отч",
+          "sheet": "Отчёт",
+          "result": "отчёт"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "add",
+        "type": "core.python",
+        "label": "Добавить",
+        "params": {
+          "code": "строки += [dict(с, Подразделение=os.path.splitext(os.path.basename(файл))[0]) for с in отчёт]"
+        },
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      },
+      {
+        "id": "miss",
+        "type": "core.python",
+        "label": "Кто не сдал",
+        "params": {
+          "code": "сдали = {os.path.splitext(os.path.basename(ф))[0] for ф in файлы}\nне_сдали = [п.strip() for п in str(подразделения).split(',') if п.strip() and п.strip() not in сдали]"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "g",
+        "type": "table.group_sum",
+        "label": "Свод",
+        "params": {
+          "rows": "строки",
+          "by": "Показатель",
+          "sum": "Значение",
+          "result": "свод"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ свод_файл }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Свод»",
+        "params": {
+          "book": "итог",
+          "sheet": "Свод",
+          "rows": "свод"
+        },
+        "position": {
+          "x": 700,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «По подразделениям»",
+        "params": {
+          "book": "итог",
+          "sheet": "По подразделениям",
+          "rows": "строки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 380
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Не сдали",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ кому }}",
+          "subject": "Свод готов, не сдали: {{ len(не_сдали) }}",
+          "body": "{{ ', '.join(не_сдали) or 'Все подразделения сдали отчёты' }}",
+          "attachments": "{{ [свод_файл] }}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 380
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 380
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e1",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e2",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e3",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e4",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "init"
+      },
+      {
+        "id": "e5",
+        "source": "init",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e6",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "op"
+      },
+      {
+        "id": "e7",
+        "source": "op",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e8",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "add"
+      },
+      {
+        "id": "e9",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "miss"
+      },
+      {
+        "id": "e10",
+        "source": "miss",
+        "sourceHandle": "out",
+        "target": "g"
+      },
+      {
+        "id": "e11",
+        "source": "g",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e12",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "mail"
+      },
+      {
+        "id": "e13",
+        "source": "mail",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

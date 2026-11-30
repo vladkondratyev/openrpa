@@ -1,0 +1,190 @@
+{
+  "name": "Автопарк: сроки документов водителей и машин",
+  "category": "Логистика",
+  "description": "Следит за сроками ОСАГО, техосмотра, медицинских справок и водительских удостоверений: истекающие в ближайшие дни — письмо ответственному, просроченные — сводка руководителю, чтобы машина не вышла в рейс.",
+  "minutes_saved": 20,
+  "tags": [
+    "автопарк",
+    "ОСАГО",
+    "сроки",
+    "почта",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "документы_файл",
+        "default": "D:\\Автопарк\\документы.xlsx"
+      },
+      {
+        "name": "дней",
+        "default": 14
+      },
+      {
+        "name": "руководитель",
+        "default": "fleet@company.local"
+      }
+    ],
+    "outputs": [
+      "просрочено"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "dc_o",
+        "type": "excel.open",
+        "label": "Документы",
+        "params": {
+          "path": "{{ документы_файл }}",
+          "book": "док"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "dc",
+        "type": "excel.read_table",
+        "label": "Документы: строки",
+        "params": {
+          "book": "док",
+          "sheet": "Документы",
+          "result": "документы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "sel",
+        "type": "core.python",
+        "label": "Сроки",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nпросрочено = [д for д in документы if дата(д['Действует до']) < today()]\nистекает = [д for д in документы if today() <= дата(д['Действует до']) <= today() + datetime.timedelta(days=int(дней))]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый истекающий",
+        "params": {
+          "collection": "истекает",
+          "item": "д"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Ответственному",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ д['Ответственный Email'] }}",
+          "subject": "{{ д['Документ'] }} — {{ д['Объект'] }}: истекает {{ д['Действует до'] }}",
+          "body": "{{ д['Документ'] }} для «{{ д['Объект'] }}» действует до {{ д['Действует до'] }}. Продлите заранее, чтобы не было простоя."
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "sum",
+        "type": "email.send",
+        "label": "Сводка руководителю",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ руководитель }}",
+          "subject": "Автопарк: просрочено {{ len(просрочено) }}, истекает {{ len(истекает) }}",
+          "body": "Просрочено — не выпускать в рейс:\n{{ '\\n'.join(f\"{д['Объект']}: {д['Документ']} до {д['Действует до']}\" for д in просрочено) or '—' }}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "dc_o",
+        "sourceHandle": "out",
+        "target": "dc"
+      },
+      {
+        "id": "e1",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "dc_o"
+      },
+      {
+        "id": "e2",
+        "source": "dc",
+        "sourceHandle": "out",
+        "target": "sel"
+      },
+      {
+        "id": "e3",
+        "source": "sel",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "sum"
+      },
+      {
+        "id": "e6",
+        "source": "sum",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

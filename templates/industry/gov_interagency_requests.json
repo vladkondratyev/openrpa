@@ -1,0 +1,188 @@
+{
+  "name": "Межведомственные запросы: контроль сроков ответа",
+  "category": "Госсектор",
+  "description": "Ведёт контроль межведомственных запросов: срок ответа — пять рабочих дней. Запросы без ответа с истекающим или пропущенным сроком — напоминание ответственному и сводка руководителю.",
+  "minutes_saved": 30,
+  "tags": [
+    "СМЭВ",
+    "межведомственные запросы",
+    "сроки"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "журнал",
+        "default": "D:\\СМЭВ\\журнал.xlsx"
+      },
+      {
+        "name": "рабочих_дней",
+        "default": 5
+      },
+      {
+        "name": "руководитель",
+        "default": "head@company.local"
+      }
+    ],
+    "outputs": [
+      "просрочено"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rq_o",
+        "type": "excel.open",
+        "label": "Журнал запросов",
+        "params": {
+          "path": "{{ журнал }}",
+          "book": "жур"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "rq",
+        "type": "excel.read_table",
+        "label": "Журнал запросов: строки",
+        "params": {
+          "book": "жур",
+          "sheet": "Запросы",
+          "result": "запросы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Сроки",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\ndef плюс_рабочих(д, n):\n    while n > 0:\n        д += datetime.timedelta(days=1)\n        if д.weekday() < 5:\n            n -= 1\n    return д\nоткрытые = [dict(з, Срок=плюс_рабочих(дата(з['Отправлен']), int(рабочих_дней)).strftime('%d.%m.%Y')) for з in запросы if not str(з.get('Ответ получен') or '').strip()]\nпросрочено = [з for з in открытые if дата(з['Срок']) < today()]\nсегодня = [з for з in открытые if дата(з['Срок']) == today()]\nнапомнить = просрочено + сегодня"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый запрос",
+        "params": {
+          "collection": "напомнить",
+          "item": "з"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Ответственному",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ з['Ответственный Email'] }}",
+          "subject": "Запрос {{ з['Номер'] }} в {{ з['Ведомство'] }}: срок {{ з['Срок'] }}",
+          "body": "Ответ на межведомственный запрос {{ з['Номер'] }} ({{ з['Ведомство'] }}) ожидался до {{ з['Срок'] }}. Проверьте статус и при необходимости направьте повторный запрос."
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "sum",
+        "type": "email.send",
+        "label": "Сводка",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ руководитель }}",
+          "subject": "Межведомственные запросы: просрочено {{ len(просрочено) }}",
+          "body": "{{ '\\n'.join(f\"{з['Номер']} — {з['Ведомство']} — срок {з['Срок']}\" for з in просрочено) or 'Просрочек нет' }}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 2020,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "rq_o",
+        "sourceHandle": "out",
+        "target": "rq"
+      },
+      {
+        "id": "e1",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rq_o"
+      },
+      {
+        "id": "e2",
+        "source": "rq",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e3",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "sum"
+      },
+      {
+        "id": "e6",
+        "source": "sum",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

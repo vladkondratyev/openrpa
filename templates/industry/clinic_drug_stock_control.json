@@ -1,0 +1,196 @@
+{
+  "name": "Аптека и склад: сроки годности и минимальные остатки",
+  "category": "Медицина",
+  "description": "Проверяет склад лекарств и расходников: истекающие сроки годности — на списание или перераспределение, остатки ниже минимума — в заявку на закупку.",
+  "minutes_saved": 30,
+  "tags": [
+    "лекарства",
+    "сроки годности",
+    "склад",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "склад",
+        "default": "D:\\Аптека\\остатки.xlsx"
+      },
+      {
+        "name": "дней",
+        "default": 60
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Аптека\\контроль.xlsx"
+      }
+    ],
+    "outputs": [
+      "к_закупке"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "st_o",
+        "type": "excel.open",
+        "label": "Склад",
+        "params": {
+          "path": "{{ склад }}",
+          "book": "скл"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "st",
+        "type": "excel.read_table",
+        "label": "Склад: строки",
+        "params": {
+          "book": "скл",
+          "sheet": "Остатки",
+          "result": "позиции"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Проверить",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\nистекает = [п for п in позиции if дата(п['Годен до']) <= today() + datetime.timedelta(days=int(дней))]\nк_закупке = [dict(п, Заказать=int(float(п['Минимум']) * 2 - float(п['Остаток']))) for п in позиции if float(п['Остаток']) < float(п['Минимум'])]"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Истекает срок»",
+        "params": {
+          "book": "итог",
+          "sheet": "Истекает срок",
+          "rows": "истекает"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «К закупке»",
+        "params": {
+          "book": "итог",
+          "sheet": "К закупке",
+          "rows": "к_закупке"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "st_o",
+        "sourceHandle": "out",
+        "target": "st"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "st_o"
+      },
+      {
+        "id": "e5",
+        "source": "st",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e6",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e7",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

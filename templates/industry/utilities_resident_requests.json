@@ -1,0 +1,155 @@
+{
+  "name": "Заявки жителей: разбор и аварийные — диспетчеру",
+  "category": "Энергетика и ЖКХ",
+  "description": "Читает заявки жителей из почты, определяет тип (авария, ремонт, начисления, прочее) и адрес; аварийные сразу ставит диспетчеру задачей с высоким приоритетом, остальные — в реестр.",
+  "minutes_saved": 20,
+  "tags": [
+    "заявки",
+    "аварии",
+    "почта",
+    "задачи"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр",
+        "default": "D:\\ЖКХ\\заявки.csv"
+      }
+    ],
+    "outputs": [
+      "заявки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "read",
+        "type": "email.read",
+        "label": "Новые заявки",
+        "params": {
+          "host": "imap.company.local",
+          "username": "zayavki@company.local",
+          "password": "imap_password",
+          "result": "письма"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Классифицировать",
+        "params": {
+          "code": "типы = [('Авария', ['протечк', 'затоп', 'нет воды', 'нет света', 'запах газа', 'прорыв']), ('Ремонт', ['не работает', 'слом', 'лифт', 'дверь']),\n        ('Начисления', ['квитанц', 'начисл', 'перерасч', 'оплат'])]\nзаявки = []\nfor i, п in enumerate(письма, 1):\n    т = (п['subject'] + ' ' + п['text']).lower()\n    тип = next((к for к, слова in типы if any(с in т for с in слова)), 'Прочее')\n    адрес = (re.search(r'(?:ул\\.|улица|пр\\.|проспект)[^,\\n]*,?\\s*(?:д\\.|дом)\\s*\\d+[^\\n,]*(?:,\\s*кв\\.\\s*\\d+)?', п['text']) or [''])[0]\n    заявки.append({'Номер': f'З-{today():%Y%m%d}-{i:03d}', 'Тип': тип, 'Адрес': адрес, 'Тема': п['subject'], 'От': п['from']})\nаварии = [з for з in заявки if з['Тип'] == 'Авария']"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждая авария",
+        "params": {
+          "collection": "аварии",
+          "item": "з"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "task",
+        "type": "human.task",
+        "label": "Диспетчеру",
+        "params": {
+          "title": "АВАРИЯ {{ з['Номер'] }}: {{ з['Тема'] }}",
+          "description": "Адрес: {{ з['Адрес'] or 'не указан' }}",
+          "fields": "бригада: Бригада",
+          "decisions": "Бригада выехала",
+          "role": "operator",
+          "priority": 10,
+          "timeout": 30,
+          "result": "ответ"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "csv",
+        "type": "files.write_csv",
+        "label": "Реестр заявок",
+        "params": {
+          "path": "{{ реестр }}",
+          "rows": "заявки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "read"
+      },
+      {
+        "id": "e1",
+        "source": "read",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e2",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e3",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "task"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "csv"
+      },
+      {
+        "id": "e5",
+        "source": "csv",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

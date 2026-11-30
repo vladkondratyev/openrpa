@@ -1,0 +1,258 @@
+{
+  "name": "Дебиторская задолженность: возраст и напоминания",
+  "category": "Бухгалтерия и HR",
+  "description": "Раскладывает неоплаченные счета покупателей по срокам просрочки (до 30, 31–60, 61–90, более 90 дней), сохраняет отчёт и отправляет покупателям вежливые напоминания о просроченных счетах.",
+  "minutes_saved": 40,
+  "tags": [
+    "дебиторка",
+    "просрочка",
+    "почта",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "счета",
+        "default": "D:\\Финансы\\счета_покупателям.xlsx"
+      },
+      {
+        "name": "отчёт",
+        "default": "D:\\Финансы\\дебиторка.xlsx"
+      }
+    ],
+    "outputs": [
+      "по_срокам"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ar_o",
+        "type": "excel.open",
+        "label": "Счета покупателям",
+        "params": {
+          "path": "{{ счета }}",
+          "book": "сч"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ar",
+        "type": "excel.read_table",
+        "label": "Счета покупателям: строки",
+        "params": {
+          "book": "сч",
+          "sheet": "Счета",
+          "result": "счета_строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "age",
+        "type": "core.python",
+        "label": "Возраст долга",
+        "params": {
+          "code": "def дата(x):\n    if hasattr(x, 'date'):\n        return x.date() if hasattr(x, 'hour') else x\n    return datetime.datetime.strptime(str(x)[:10], '%d.%m.%Y').date()\ndef корзина(дн):\n    return 'не просрочен' if дн <= 0 else '1–30' if дн <= 30 else '31–60' if дн <= 60 else '61–90' if дн <= 90 else 'более 90'\nдолги = []\nfor с in счета_строки:\n    if с['Статус'] == 'Оплачен':\n        continue\n    дн = (today() - дата(с['Срок оплаты'])).days\n    долги.append(dict(с, **{'Дней просрочки': max(дн, 0), 'Срок': корзина(дн)}))\nпо_покупателю = {}\nfor д in долги:\n    if д['Дней просрочки'] > 0 and д.get('Email'):\n        по_покупателю.setdefault(д['Email'], []).append(д)\nнапомнить = sorted(по_покупателю)"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "grp",
+        "type": "table.group_sum",
+        "label": "По срокам",
+        "params": {
+          "rows": "долги",
+          "by": "Срок",
+          "sum": "Сумма",
+          "result": "по_срокам"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ отчёт }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «По срокам»",
+        "params": {
+          "book": "итог",
+          "sheet": "По срокам",
+          "rows": "по_срокам"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Все долги»",
+        "params": {
+          "book": "итог",
+          "sheet": "Все долги",
+          "rows": "долги"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Каждый покупатель",
+        "params": {
+          "collection": "напомнить",
+          "item": "кому"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Напоминание",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ кому }}",
+          "subject": "Напоминание об оплате счетов",
+          "body": "Добрый день!\nНапоминаем о неоплаченных счетах:\n{{ '\\n'.join(f\"№ {д['Счёт']} на {д['Сумма']} ₽, срок оплаты {д['Срок оплаты']}\" for д in по_покупателю[кому]) }}\nЕсли оплата уже прошла, пожалуйста, пришлите платёжное поручение."
+        },
+        "position": {
+          "x": 1360,
+          "y": 380
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ar_o",
+        "sourceHandle": "out",
+        "target": "ar"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ar_o"
+      },
+      {
+        "id": "e5",
+        "source": "ar",
+        "sourceHandle": "out",
+        "target": "age"
+      },
+      {
+        "id": "e6",
+        "source": "age",
+        "sourceHandle": "out",
+        "target": "grp"
+      },
+      {
+        "id": "e7",
+        "source": "grp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e9",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e10",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}

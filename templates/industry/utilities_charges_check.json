@@ -1,0 +1,219 @@
+{
+  "name": "Начисления: проверка перед выставлением квитанций",
+  "category": "Энергетика и ЖКХ",
+  "description": "Проверяет начисления перед печатью квитанций: начислено = объём × тариф, тариф соответствует услуге, нет отрицательных и аномально больших сумм. Расхождения — на исправление.",
+  "minutes_saved": 45,
+  "tags": [
+    "начисления",
+    "тарифы",
+    "квитанции",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "начисления",
+        "default": "D:\\ЖКХ\\начисления.xlsx"
+      },
+      {
+        "name": "тарифы",
+        "default": "D:\\ЖКХ\\тарифы.xlsx"
+      },
+      {
+        "name": "предел",
+        "default": 50000
+      },
+      {
+        "name": "результат",
+        "default": "D:\\ЖКХ\\ошибки_начислений.xlsx"
+      }
+    ],
+    "outputs": [
+      "ошибки"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "ch_o",
+        "type": "excel.open",
+        "label": "Начисления",
+        "params": {
+          "path": "{{ начисления }}",
+          "book": "нач"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ch",
+        "type": "excel.read_table",
+        "label": "Начисления: строки",
+        "params": {
+          "book": "нач",
+          "sheet": "Начисления",
+          "result": "строки"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "tf_o",
+        "type": "excel.open",
+        "label": "Тарифы",
+        "params": {
+          "path": "{{ тарифы }}",
+          "book": "тар"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "tf",
+        "type": "excel.read_table",
+        "label": "Тарифы: строки",
+        "params": {
+          "book": "тар",
+          "sheet": "Тарифы",
+          "result": "тарифы_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Проверить",
+        "params": {
+          "code": "тариф = {т['Услуга']: float(т['Тариф']) for т in тарифы_строки}\nошибки = []\nfor с in строки:\n    з = []\n    т = тариф.get(с['Услуга'])\n    if т is None:\n        з.append('нет тарифа')\n    else:\n        if abs(float(с['Тариф']) - т) > 0.005:\n            з.append(f'тариф {с[\"Тариф\"]} вместо {т}')\n        if abs(float(с['Объём']) * т - float(с['Начислено'])) > 0.01:\n            з.append('начислено ≠ объём × тариф')\n    if float(с['Начислено']) < 0:\n        з.append('отрицательная сумма')\n    if float(с['Начислено']) > float(предел):\n        з.append('аномально большая сумма')\n    if з:\n        ошибки.append(dict(с, Замечания='; '.join(з)))"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Ошибки»",
+        "params": {
+          "book": "итог",
+          "sheet": "Ошибки",
+          "rows": "ошибки"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ch_o",
+        "sourceHandle": "out",
+        "target": "ch"
+      },
+      {
+        "id": "e1",
+        "source": "tf_o",
+        "sourceHandle": "out",
+        "target": "tf"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "ch_o"
+      },
+      {
+        "id": "e5",
+        "source": "ch",
+        "sourceHandle": "out",
+        "target": "tf_o"
+      },
+      {
+        "id": "e6",
+        "source": "tf",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e7",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

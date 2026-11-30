@@ -1,0 +1,235 @@
+{
+  "name": "Счета перевозчиков: сверка с реестром рейсов",
+  "category": "Логистика",
+  "description": "Сверяет счета перевозчиков с реестром выполненных рейсов: рейс не найден, сумма выше согласованного тарифа, рейс выставлен повторно — в расхождения; совпавшие — к оплате.",
+  "minutes_saved": 45,
+  "tags": [
+    "перевозчики",
+    "счета",
+    "сверка",
+    "Excel"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "рейсы_файл",
+        "default": "D:\\Логистика\\рейсы.xlsx"
+      },
+      {
+        "name": "счета_файл",
+        "default": "D:\\Логистика\\счета.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\Логистика\\сверка_счетов.xlsx"
+      }
+    ],
+    "outputs": [
+      "итог"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "tr_o",
+        "type": "excel.open",
+        "label": "Реестр рейсов",
+        "params": {
+          "path": "{{ рейсы_файл }}",
+          "book": "рейсы"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "tr",
+        "type": "excel.read_table",
+        "label": "Реестр рейсов: строки",
+        "params": {
+          "book": "рейсы",
+          "sheet": "Рейсы",
+          "result": "рейсы"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "iv_o",
+        "type": "excel.open",
+        "label": "Счета перевозчиков",
+        "params": {
+          "path": "{{ счета_файл }}",
+          "book": "счета"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "iv",
+        "type": "excel.read_table",
+        "label": "Счета перевозчиков: строки",
+        "params": {
+          "book": "счета",
+          "sheet": "Счета",
+          "result": "счета_строки"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "cmp",
+        "type": "core.python",
+        "label": "Сверить",
+        "params": {
+          "code": "рейс_по = {str(р['Рейс']): р for р in рейсы}\nк_оплате, расхождения, видели = [], [], set()\nfor с in счета_строки:\n    р = рейс_по.get(str(с['Рейс']))\n    причина = ''\n    if str(с['Рейс']) in видели:\n        причина = 'рейс выставлен повторно'\n    elif not р:\n        причина = 'рейс не найден в реестре'\n    elif float(с['Сумма']) > float(р['Тариф']) + 0.005:\n        причина = f\"сумма выше тарифа на {float(с['Сумма']) - float(р['Тариф']):.2f}\"\n    видели.add(str(с['Рейс']))\n    (расхождения.append(dict(с, Причина=причина)) if причина else к_оплате.append(с))\nитог = {'к_оплате': len(к_оплате), 'расхождения': len(расхождения)}"
+        },
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «К оплате»",
+        "params": {
+          "book": "итог",
+          "sheet": "К оплате",
+          "rows": "к_оплате"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Расхождения»",
+        "params": {
+          "book": "итог",
+          "sheet": "Расхождения",
+          "rows": "расхождения"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "tr_o",
+        "sourceHandle": "out",
+        "target": "tr"
+      },
+      {
+        "id": "e1",
+        "source": "iv_o",
+        "sourceHandle": "out",
+        "target": "iv"
+      },
+      {
+        "id": "e2",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e3",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e4",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e5",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "tr_o"
+      },
+      {
+        "id": "e6",
+        "source": "tr",
+        "sourceHandle": "out",
+        "target": "iv_o"
+      },
+      {
+        "id": "e7",
+        "source": "iv",
+        "sourceHandle": "out",
+        "target": "cmp"
+      },
+      {
+        "id": "e8",
+        "source": "cmp",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e9",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

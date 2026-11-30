@@ -1,0 +1,215 @@
+{
+  "name": "Платежи: разноска по лицевым счетам",
+  "category": "Энергетика и ЖКХ",
+  "description": "Разносит реестр платежей от банков и платёжных агентов по лицевым счетам, уменьшает задолженность и выделяет платежи с несуществующим лицевым счётом на ручной разбор.",
+  "minutes_saved": 60,
+  "tags": [
+    "платежи",
+    "лицевые счета",
+    "реестр",
+    "CSV"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "реестр",
+        "default": "D:\\ЖКХ\\платежи.csv"
+      },
+      {
+        "name": "счета",
+        "default": "D:\\ЖКХ\\лицевые_счета.xlsx"
+      },
+      {
+        "name": "результат",
+        "default": "D:\\ЖКХ\\разноска.xlsx"
+      }
+    ],
+    "outputs": [
+      "разбор"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Реестр платежей",
+        "params": {
+          "path": "{{ реестр }}",
+          "result": "платежи"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls_o",
+        "type": "excel.open",
+        "label": "Лицевые счета",
+        "params": {
+          "path": "{{ счета }}",
+          "book": "лс"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "ls",
+        "type": "excel.read_table",
+        "label": "Лицевые счета: строки",
+        "params": {
+          "book": "лс",
+          "sheet": "Счета",
+          "result": "счета_строки"
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "a",
+        "type": "core.python",
+        "label": "Разнести",
+        "params": {
+          "code": "долг = {str(с['Лицевой счёт']): float(с['Долг']) for с in счета_строки}\nразбор = []\nfor п in платежи:\n    лс = re.sub(r'\\D', '', str(п['Лицевой счёт']))\n    if лс not in долг:\n        разбор.append(dict(п, Причина='лицевой счёт не найден'))\n        continue\n    долг[лс] = round(долг[лс] - float(str(п['Сумма']).replace(',', '.')), 2)\nсальдо = [{'Лицевой счёт': к, 'Долг': в} for к, в in sorted(долг.items())]"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "out_o",
+        "type": "excel.open",
+        "label": "Книга результата",
+        "params": {
+          "path": "{{ результат }}",
+          "book": "итог",
+          "create": true
+        },
+        "position": {
+          "x": 370,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w0",
+        "type": "excel.write_table",
+        "label": "Лист «Сальдо»",
+        "params": {
+          "book": "итог",
+          "sheet": "Сальдо",
+          "rows": "сальдо"
+        },
+        "position": {
+          "x": 700,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_w1",
+        "type": "excel.write_table",
+        "label": "Лист «Разбор»",
+        "params": {
+          "book": "итог",
+          "sheet": "Разбор",
+          "rows": "разбор"
+        },
+        "position": {
+          "x": 1030,
+          "y": 210
+        }
+      },
+      {
+        "id": "out_s",
+        "type": "excel.save",
+        "label": "Сохранить",
+        "params": {
+          "book": "итог"
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 210
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "ls_o",
+        "sourceHandle": "out",
+        "target": "ls"
+      },
+      {
+        "id": "e1",
+        "source": "out_o",
+        "sourceHandle": "out",
+        "target": "out_w0"
+      },
+      {
+        "id": "e2",
+        "source": "out_w0",
+        "sourceHandle": "out",
+        "target": "out_w1"
+      },
+      {
+        "id": "e3",
+        "source": "out_w1",
+        "sourceHandle": "out",
+        "target": "out_s"
+      },
+      {
+        "id": "e4",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e5",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "ls_o"
+      },
+      {
+        "id": "e6",
+        "source": "ls",
+        "sourceHandle": "out",
+        "target": "a"
+      },
+      {
+        "id": "e7",
+        "source": "a",
+        "sourceHandle": "out",
+        "target": "out_o"
+      },
+      {
+        "id": "e8",
+        "source": "out_s",
+        "sourceHandle": "out",
+        "target": "end"
+      }
+    ]
+  }
+}

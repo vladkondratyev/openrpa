@@ -1,0 +1,159 @@
+{
+  "name": "Заявления на услугу: проверка комплектности",
+  "category": "Госсектор",
+  "description": "Проверяет комплектность документов по каждому заявлению согласно перечню для услуги: полные — в очередь на рассмотрение, неполные — заявителю письмо со списком недостающих документов.",
+  "minutes_saved": 20,
+  "tags": [
+    "госуслуги",
+    "заявления",
+    "очереди",
+    "почта"
+  ],
+  "requires": [],
+  "definition": {
+    "variables": [
+      {
+        "name": "заявления",
+        "default": "D:\\Услуги\\заявления.csv"
+      },
+      {
+        "name": "перечни",
+        "default": "Субсидия: паспорт + справка о доходах + выписка ЕГРН; Справка: паспорт"
+      }
+    ],
+    "outputs": [
+      "неполные"
+    ],
+    "nodes": [
+      {
+        "id": "start",
+        "type": "core.start",
+        "params": {},
+        "position": {
+          "x": 40,
+          "y": 40
+        }
+      },
+      {
+        "id": "rd",
+        "type": "files.read_csv",
+        "label": "Заявления",
+        "params": {
+          "path": "{{ заявления }}",
+          "result": "заявления_строки"
+        },
+        "position": {
+          "x": 370,
+          "y": 40
+        }
+      },
+      {
+        "id": "c",
+        "type": "core.python",
+        "label": "Комплектность",
+        "params": {
+          "code": "перечень = {у.split(':')[0].strip(): [д.strip() for д in у.split(':')[1].split('+')] for у in str(перечни).split(';') if ':' in у}\nполные, неполные = [], []\nfor з in заявления_строки:\n    есть = {д.strip().lower() for д in str(з['Документы']).split(',')}\n    нет = [д for д in перечень.get(з['Услуга'], []) if д.lower() not in есть]\n    (неполные.append(dict(з, Недостаёт=', '.join(нет))) if нет else полные.append({'заявление': з['Номер'], 'услуга': з['Услуга']}))"
+        },
+        "position": {
+          "x": 700,
+          "y": 40
+        }
+      },
+      {
+        "id": "q",
+        "type": "queue.add",
+        "label": "На рассмотрение",
+        "params": {
+          "queue": "Заявления",
+          "data": "{{ полные }}",
+          "many": true
+        },
+        "position": {
+          "x": 1030,
+          "y": 40
+        }
+      },
+      {
+        "id": "loop",
+        "type": "core.for_each",
+        "label": "Неполные",
+        "params": {
+          "collection": "неполные",
+          "item": "з"
+        },
+        "position": {
+          "x": 1360,
+          "y": 40
+        }
+      },
+      {
+        "id": "mail",
+        "type": "email.send",
+        "label": "Заявителю",
+        "params": {
+          "host": "smtp.company.local",
+          "port": 587,
+          "security": "starttls",
+          "username": "robot@company.local",
+          "password": "smtp_password",
+          "sender": "robot@company.local",
+          "to": "{{ з['Email'] }}",
+          "subject": "Заявление {{ з['Номер'] }}: нужны документы",
+          "body": "Для рассмотрения заявления {{ з['Номер'] }} («{{ з['Услуга'] }}») не хватает документов: {{ з['Недостаёт'] }}."
+        },
+        "position": {
+          "x": 1360,
+          "y": 210
+        }
+      },
+      {
+        "id": "end",
+        "type": "core.end",
+        "label": "Готово",
+        "params": {},
+        "position": {
+          "x": 1690,
+          "y": 40
+        }
+      }
+    ],
+    "edges": [
+      {
+        "id": "e0",
+        "source": "start",
+        "sourceHandle": "out",
+        "target": "rd"
+      },
+      {
+        "id": "e1",
+        "source": "rd",
+        "sourceHandle": "out",
+        "target": "c"
+      },
+      {
+        "id": "e2",
+        "source": "c",
+        "sourceHandle": "out",
+        "target": "q"
+      },
+      {
+        "id": "e3",
+        "source": "q",
+        "sourceHandle": "out",
+        "target": "loop"
+      },
+      {
+        "id": "e4",
+        "source": "loop",
+        "sourceHandle": "body",
+        "target": "mail"
+      },
+      {
+        "id": "e5",
+        "source": "loop",
+        "sourceHandle": "done",
+        "target": "end"
+      }
+    ]
+  }
+}
