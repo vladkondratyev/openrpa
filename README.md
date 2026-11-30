@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.5.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.6.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -94,6 +94,14 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 <td width="50%"><img src="docs/img/tasks.webp" alt="Задача сотруднику"><br><sub>Задача сотруднику: скан рядом с формой</sub></td>
 </tr>
 </table>
+
+## 🆕 Что нового в 0.6 — Task Mining 2.0
+
+- **Режим действий** (по выбору): какой кнопкой, полем или пунктом меню пользовались — только тип и подпись элемента, без значений полей и без перехвата ввода; пароли пропускаются.
+- **Черновик робота из настоящих блоков**: браузер, Excel, почта, PDF, окна 1С и других программ (селекторы `app=…; role=…; name=…`), Citrix — по экрану; или схему соберёт ИИ («С ИИ»).
+- **Карта процесса** графом, **варианты выполнения** (основной путь, лишние шаги, исключения), **автоматизируемость** и сортировка по ценности.
+- **Эффект «до/после»**: сколько ручной работы осталось после запуска робота.
+- **Окно агента** (статус, отправленное, пауза, удаление данных), **автозапуск** на Windows/macOS/Linux, **политика организации** `policy.json` и скрипт массовой установки через GPO.
 
 ## 🆕 Что нового в 0.5
 
@@ -340,7 +348,7 @@ docker compose up -d
 Архив с собранным интерфейсом — в [Releases](https://github.com/vladkondratyev/gebrpa/releases/latest), Node.js не нужен.
 
 ```bash
-unzip gebrpa-0.5.0.zip && cd gebrpa-0.5.0
+unzip gebrpa-0.6.0.zip && cd gebrpa-0.6.0
 python3 -m venv .venv && source .venv/bin/activate        # Windows: py -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -r requirements-extra.txt                      # OCR, Citrix, PDF/Word, Claude, LDAP — по желанию
