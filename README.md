@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.7.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.8.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -95,7 +95,16 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 </tr>
 </table>
 
-## 🆕 Что нового в 0.7 — ИИ помогает разрабатывать и чинить, данные защищены
+## 🆕 Что нового в 0.8 — промышленная эксплуатация
+
+- **Окружения dev → test → prod**: расписания, очереди, триггеры и API запускают версию из прода, а правки в дизайнере не ломают рабочие запуски; метки роботов `env=…` разделяют тестовые и боевые машины. [docs/environments.md](docs/environments.md)
+- **Правило «четырёх глаз»**: выкладку в прод подтверждает другой разработчик, перед решением видно, что изменилось; раздел «Выкладка».
+- **Сравнение версий процесса**: блоки, параметры «было → стало», связи, переменные.
+- **Резервная копия и перенос**: процессы с версиями, расписания, триггеры, очереди, секреты (шифруются паролем архива), модели ИИ, пользователи — одним архивом; восстановление на другом сервере.
+- **Прогноз SLA очередей**: когда опустеет и сколько роботов нужно, чтобы успеть.
+- **Контроль после внедрения**: Task Mining предупреждает, если люди продолжают делать руками то, что уже делает робот.
+
+## Что нового в 0.7 — ИИ помогает разрабатывать и чинить, данные защищены
 
 - **ИИ-разбор ошибок** — «✨ Разобрать ошибку» в карточке упавшего запуска: причина простыми словами и исправление параметров блока одной кнопкой (новая версия процесса); без ИИ — разбор по правилам. [docs/ai-assistant.md](docs/ai-assistant.md)
 - **ИИ-помощник в дизайнере** — чат рядом со схемой: «добавь проверку…», «что делает процесс?»; изменения проверяются и применяются по кнопке.
@@ -354,7 +363,7 @@ docker compose up -d
 Архив с собранным интерфейсом — в [Releases](https://github.com/vladkondratyev/gebrpa/releases/latest), Node.js не нужен.
 
 ```bash
-unzip gebrpa-0.7.0.zip && cd gebrpa-0.7.0
+unzip gebrpa-0.8.0.zip && cd gebrpa-0.8.0
 python3 -m venv .venv && source .venv/bin/activate        # Windows: py -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -r requirements-extra.txt                      # OCR, Citrix, PDF/Word, Claude, LDAP — по желанию
@@ -385,6 +394,8 @@ python -m rpa_robot agent --server http://<оркестратор>:8000 --name r
 | `RPA_OIDC_ISSUER`, `RPA_OIDC_CLIENT_ID`, `RPA_OIDC_ROLES`, `RPA_SAML_IDP_METADATA`… | Корпоративный вход — [docs/sso.md](docs/sso.md) |
 | `RPA_SIEM_URL`, `RPA_SIEM_FORMAT`, `RPA_METRICS_TOKEN` | Аудит в SIEM и доступ Prometheus — [docs/observability.md](docs/observability.md) |
 | `RPA_MARKETPLACE_URL` | Каталог пакетов блоков (по умолчанию gebrpa.ru) |
+| `RPA_FOUR_EYES` | Подтверждение выкладки другим разработчиком: `prod` (по умолчанию), `all`, `off` |
+| `RPA_PROMOTE_VIA_TEST` | `1` — в прод только версия из теста |
 | `RPA_PII_MASK` | Маскирование ПДн в журналах: `logs` (по умолчанию), `strict` (+ФИО), `off` |
 | `RPA_PII_VIEW` | Маски во входных данных и результатах для ролей ниже «Разработчика»: `mask` / `off` |
 | `RPA_RETENTION_DAYS` | Срок хранения журналов, скриншотов и данных запусков, дней (0 — бессрочно) |
