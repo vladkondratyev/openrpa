@@ -19,6 +19,9 @@ _FIO = re.compile(  # Иванов Иван Иванович, Иванова А.
     r"(?:\s+[А-ЯЁ](?:[а-яё]+|\.)(?:\s*[А-ЯЁ](?:[а-яё]+|\.))?)")
 _FIO2 = re.compile(  # Анна Смирнова, Иван Петров
     r"\b[А-ЯЁ][а-яё]+\s+[А-ЯЁ][а-яё]+(?:ов|ова|ев|ева|ёв|ёва|ин|ина|ын|ына|ский|ская|цкий|цкая)\b")
+_ORG = re.compile(  # ООО «Вектор», АО "Гранит", ПАО «Банк» — названия контрагентов
+    r"\b(ООО|ОАО|ЗАО|ПАО|АО|НКО|АНО|ГУП|МУП|ФГУП|ФГБУ|LLC|Ltd|GmbH)\s*[«\"„“][^»\"“”]{1,80}[»\"“”]")
+_IP = re.compile(r"\bИП\s+[А-ЯЁ][а-яё]+(?:\s+[А-ЯЁ][а-яё]+|\s*[А-ЯЁ]\.){0,2}")  # индивидуальный предприниматель = ФИО
 _FILE = re.compile(r"[^\s\\/:*?\"<>|—–-][^\\/:*?\"<>|—–]*?\.(xlsx|xlsm|xls|csv|docx|doc|pdf|txt|xml|json|odt|ods|rtf|zip)\b", re.I)
 
 _MASKS = [
@@ -33,7 +36,7 @@ TITLE_MODES = ("strict", "masked", "app_only")
 
 
 def mask_title(title: str, mode: str = "masked") -> str:
-    """masked — цифры, почта, телефоны, коды, ФИО, адреса сайтов (остаётся домен), папки пользователя;
+    """masked — цифры, почта, телефоны, коды, ФИО, названия организаций, адреса сайтов (остаётся домен), папки;
     strict — плюс имена файлов (остаётся расширение: «*.xlsx»); app_only — заголовок не отправляется."""
     if mode == "app_only":
         return ""
@@ -42,6 +45,8 @@ def mask_title(title: str, mode: str = "masked") -> str:
     t = _PATH_USER.sub(lambda m: m.group(1) + "*", t)
     if mode == "strict":
         t = _FILE.sub(lambda m: "*." + m.group(1).lower(), t)
+    t = _ORG.sub(lambda m: m.group(1) + " «*»", t)
+    t = _IP.sub("ИП <ФИО>", t)
     t = _FIO.sub("<ФИО>", t)
     t = _FIO2.sub("<ФИО>", t)
     for rx, repl in _MASKS:
@@ -129,18 +134,31 @@ CONTRACT = {
         "duration": "сколько секунд окно было активным",
         "app": "имя программы (EXCEL.EXE, 1cv8.exe, chrome.exe)",
         "title": "заголовок окна после маскирования (или пусто в режиме app_only)",
+        "kind": "window — работа в окне; action — щелчок по элементу (только в режиме действий)",
+        "role": "для action: тип элемента — button, edit, menuitem, tab, checkbox, radio, combobox, link, listitem, cell, text, list, other",
+        "name": "для action: подпись элемента управления после маскирования («Провести», «Сумма»); у строк, ячеек и текста — пусто",
     },
-    "never_collected": ["нажатия клавиш и вводимый текст", "щелчки и движения мыши", "снимки и запись экрана",
+    "never_collected": ["нажатия клавиш и вводимый текст", "значения полей, содержимое ячеек и строк таблиц",
+                        "поля паролей (даже подпись)", "щелчки и движения мыши", "снимки и запись экрана",
                         "буфер обмена", "содержимое файлов, писем и страниц", "логин, имя, ФИО, e-mail сотрудника",
                         "окна исключённых программ (мессенджеры, менеджеры паролей, приватные вкладки)",
                         "время вне рабочих часов и простой больше 5 минут"],
 }
 
 
+ACTION_ROLES = {"button", "edit", "menuitem", "tab", "checkbox", "radio", "combobox", "link", "listitem", "cell",
+                "text", "list", "other"}
+
+
 def to_contract(event: Dict[str, Any]) -> Dict[str, Any]:
     """Пересобирает событие строго по контракту; лишние поля отбрасываются, неверные — ошибка."""
     out = {"user": str(event["user"]), "ts": round(float(event["ts"]), 1), "duration": round(float(event["duration"]), 1),
            "app": str(event.get("app") or "?")[:100], "title": str(event.get("title") or "")[:200]}
+    if event.get("kind") == "action":
+        role = str(event.get("role") or "other")
+        if role not in ACTION_ROLES:
+            raise ValueError("неизвестная роль элемента")
+        out.update(kind="action", role=role, name=str(event.get("name") or "")[:80])
     if not PSEUDONYM_RE.match(out["user"]):
         raise ValueError("user должен быть псевдонимом u-<16 hex>")
     if not 0 <= out["duration"] <= 86400:

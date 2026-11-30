@@ -25,6 +25,9 @@ def test_mask_modes():
     assert mask_title(r"C:\Users\ivanova\Documents\x.docx", "strict") == r"C:\Users\*\Documents\*.docx"
     assert mask_title("Письмо от Анна Смирнова") == "Письмо от <ФИО>"
     assert mask_title("что угодно", "app_only") == ""
+    assert mask_title("Выписка от ООО «Вектор» — Outlook") == "Выписка от ООО «*» — Outlook"
+    assert mask_title('Договор с АО "Гранит" и ИП Соколова А.В.') == 'Договор с АО «*» и ИП <ФИО>'
+    assert mask_title("Карточка контрагента — 1С") == "Карточка контрагента — 1С"
 
 
 def test_pseudonym_is_stable_and_salted():
@@ -118,8 +121,8 @@ def test_k_anonymity_export_draft_forget(client, monkeypatch):
     assert r.status_code == 201
     proc = client.get(f"/api/processes/{r.json()['id']}").json()
     types = [n["type"] for n in proc["definition"]["nodes"]]
-    assert types == ["core.start", "core.log", "core.log", "core.end"] and proc["minutes_saved"] == 5
-    assert "1С" in json.dumps(proc["definition"], ensure_ascii=False)
+    assert types == ["core.start", "email.read", "desktop.activate", "core.end"] and proc["minutes_saved"] == 5
+    assert client.get("/api/discovery/impact").json()[0]["before_hours"] == 0
     monkeypatch.setenv("RPA_DISCOVERY_TOKEN", "tm-only")
     tm = {"Authorization": "Bearer tm-only"}
     assert client.post("/api/discovery/events", json={"events": [_ev(b, "x", t)]}, headers=tm).status_code == 200
@@ -127,3 +130,155 @@ def test_k_anonymity_export_draft_forget(client, monkeypatch):
     assert client.get("/api/discovery/analysis", headers=tm).status_code == 401
     assert client.post("/api/discovery/forget", json={"user": "ivanova"}, headers=tm).status_code == 422
     assert client.post("/api/discovery/forget", json={"user": a}, headers=tm).json()["deleted"] == 2
+
+
+# ---------------------------------------------------------------- 1.1: действия, варианты, черновик, эффект
+def test_actions_clean_and_watcher():
+    from gebrpa_taskmining.actions import ActionWatcher, clean
+
+    assert clean("button", "Провести № 45", "strict") == {"role": "button", "name": "Провести № #"}
+    assert clean("listitem", "ООО Ромашка 7707083893", "strict") == {"role": "listitem", "name": ""}  # данные — без подписи
+    assert clean("secret", "Пароль", "strict") is None
+    assert clean("button", "Провести", "app_only") == {"role": "button", "name": ""}
+
+    class Probe:
+        def __init__(self):
+            self.states = iter([False, True, True, False, True, False, True])
+            self.els = iter([("button", "Провести"), ("secret", ""), ("edit", "Сумма")])
+
+        def pressed(self):
+            return next(self.states)
+
+        def cursor(self):
+            return 1, 2
+
+        def element_at(self, x, y):
+            return next(self.els)
+
+    out = []
+    clock = iter(range(0, 100, 5))
+    w = ActionWatcher(Probe(), Policy(), current=lambda: ("1cv8.exe", "Платёжное поручение"), emit=out.append,
+                      clock=lambda: next(clock))
+    for _ in range(7):
+        w.poll()
+    assert [(e["role"], e["name"]) for e in out] == [("button", "Провести"), ("edit", "Сумма")]  # пароль пропущен
+    assert all(e["kind"] == "action" and e["app"] == "1cv8.exe" for e in out)
+
+
+def test_contract_actions():
+    e = to_contract({"user": "u-0123456789abcdef", "ts": 1, "duration": 0, "app": "a", "title": "t",
+                     "kind": "action", "role": "button", "name": "Провести", "value": "secret"})
+    assert e["kind"] == "action" and e["name"] == "Провести" and "value" not in e
+    with pytest.raises(ValueError):
+        to_contract({"user": "u-0123456789abcdef", "ts": 1, "duration": 0, "kind": "action", "role": "keystroke"})
+
+
+def test_managed_policy(tmp_path, monkeypatch):
+    pol = tmp_path / "policy.json"
+    pol.write_text(json.dumps({"server": "https://rpa.bank", "token": "t", "salt": "org", "actions": True,
+                               "policy": {"title_mode": "app_only", "include_apps": ["excel*"]}}))
+    monkeypatch.setenv("GEBRPA_TM_POLICY", str(pol))
+    c = Config(tmp_path / "user")
+    assert c.managed and c.data["server"] == "https://rpa.bank" and c.data["salt_source"] == "organization"
+    assert c.policy.title_mode == "app_only" and c.data["actions"] is True
+    c.data["policy"] = {"title_mode": "masked"}  # пользователь попробовал ослабить
+    c.save()
+    assert Config(tmp_path / "user").policy.title_mode == "app_only"  # политика организации главнее
+
+
+def test_autostart_files(tmp_path, monkeypatch):
+    import sys as _sys
+
+    from gebrpa_taskmining import autostart
+
+    monkeypatch.setattr(_sys, "platform", "darwin")
+    msg = autostart.autostart("install", tmp_path / "agent", home=tmp_path, dry=True)
+    plist = (tmp_path / "Library/LaunchAgents/ru.gebrpa.taskmining.plist").read_text()
+    assert "Установлен" in msg or "установлен" in msg
+    assert "<string>run</string>" in plist and "WorkingDirectory" in plist
+    autostart.autostart("remove", tmp_path / "agent", home=tmp_path, dry=True)
+    assert not (tmp_path / "Library/LaunchAgents/ru.gebrpa.taskmining.plist").exists()
+    monkeypatch.setattr(_sys, "platform", "linux")
+    autostart.autostart("install", tmp_path / "agent", home=tmp_path, dry=True)
+    assert "ExecStart=" in (tmp_path / ".config/systemd/user/gebrpa-taskmining.service").read_text()
+
+
+def _chain_events(user, t0, reps, chain, extra_every=0):
+    ev, t = [], t0
+    for r in range(reps):
+        for k, (app, title, role, name) in enumerate(chain):
+            if role:
+                ev.append({"user": user, "ts": t, "duration": 0, "app": app, "title": title, "kind": "action",
+                           "role": role, "name": name})
+                t += 3
+            else:
+                ev.append({"user": user, "ts": t, "duration": 30, "app": app, "title": title})
+                t += 30
+            if extra_every and r % extra_every == 0 and k == 1:
+                ev.append({"user": user, "ts": t, "duration": 20, "app": "chrome.exe", "title": "lk.bank.ru — Банк"})
+                t += 20
+        t += 60
+    return ev
+
+
+CHAIN = [("OUTLOOK.EXE", "Входящие — Outlook", "", ""), ("1cv8.exe", "Платёжное поручение № # — 1С", "", ""),
+         ("1cv8.exe", "Платёжное поручение № # — 1С", "edit", "Сумма"),
+         ("1cv8.exe", "Платёжное поручение № # — 1С", "button", "Провести"), ("EXCEL.EXE", "*.xlsx - Excel", "", "")]
+
+
+def test_actions_analysis_variants_draft_impact(client, monkeypatch):
+    from rpa_engine.runner import validate
+
+    monkeypatch.setenv("RPA_DISCOVERY_K", "2")
+    client.delete("/api/discovery/events")
+    t0 = time.time() - 2 * 86400
+    ev = []
+    for u in ("u-aaaaaaaaaaaaaaaa", "u-bbbbbbbbbbbbbbbb"):
+        ev += _chain_events(u, t0, 12, CHAIN, extra_every=3)
+    assert client.post("/api/discovery/events", json={"events": ev}).status_code == 200
+    a = client.get("/api/discovery/analysis?days=7&min_count=5").json()
+    assert a["actions"] > 0
+    top = a["sequences"][0]
+    keys = [(s["app"], s["role"], s["name"]) for s in top["steps"]]
+    assert ("1cv8.exe", "button", "Провести") in keys and ("1cv8.exe", "edit", "Сумма") in keys
+    assert 0 < top["automatability"]["score"] <= 100 and top["automatability"]["reasons"]
+    assert any("кнопка «Провести»" in n["label"] for n in a["map"]["nodes"])
+    v = client.post("/api/discovery/variants", json={"steps": [{"app": c[0], "title": c[1], "role": c[2], "name": c[3]} for c in CHAIN]}).json()
+    assert v["instances"] >= 20 and v["variants"] >= 2
+    assert any(r["main"] for r in v["rows"]) and any(r["extra"] for r in v["rows"])  # вариант с заходом в банк-клиент
+    steps = [{"app": c[0], "title": c[1], "role": c[2], "name": c[3]} for c in CHAIN] + \
+            [{"app": "chrome.exe", "title": "lk.bank.ru — Банк-клиент", "role": "", "name": ""},
+             {"app": "chrome.exe", "title": "lk.bank.ru — Банк-клиент", "role": "button", "name": "Отправить"}]
+    r = client.post("/api/discovery/draft", json={"name": "Платежи из почты", "steps": steps, "hours_per_month": 12,
+                                                  "count_per_day": 6, "avg_seconds": 150}).json()
+    d = client.get(f"/api/processes/{r['id']}").json()["definition"]
+    types = [n["type"] for n in d["nodes"]]
+    assert types == ["core.start", "email.read", "desktop.activate", "desktop.set_text", "desktop.click",
+                     "excel.open", "excel.read_table", "web.open", "web.click", "core.end"], types
+    assert validate(d) == []
+    sel = {n["type"]: n["params"] for n in d["nodes"]}
+    assert sel["desktop.click"]["selector"] == "app=1cv8; role=button; name=Провести"
+    assert sel["web.open"]["url"] == "https://lk.bank.ru" and sel["web.click"]["selector"] == 'role=button[name="Отправить"]'
+    assert {v["name"] for v in d["variables"]} >= {"почтовый_сервер", "файл_excel"}
+    assert "secret('mail_password')" in sel["email.read"]["password"]
+    imp = client.get("/api/discovery/impact").json()
+    row = next(x for x in imp if x["process_id"] == r["id"])
+    assert row["before_hours"] == 12 and row["runs"] == 0 and row["after_hours"] is None
+
+
+def test_draft_ai(client, monkeypatch):
+    from orchestrator import api_extra
+
+    seen = {}
+
+    def fake(conn, prompt):
+        seen["prompt"] = prompt
+        return {"name": "Из ИИ", "definition": {"nodes": [{"id": "s", "type": "core.start", "params": {}},
+                                                          {"id": "e", "type": "core.end", "params": {}}],
+                                                "edges": [{"source": "s", "sourceHandle": "out", "target": "e"}]}}
+
+    monkeypatch.setattr(api_extra, "generate_process", fake)
+    monkeypatch.setattr(api_extra, "_conn", lambda db, name, provider="": {"provider": "test"})
+    r = client.post("/api/discovery/draft", json={"name": "Из ИИ", "ai": True, "count_per_day": 4,
+                                                  "steps": [{"app": "1cv8.exe", "title": "", "role": "button", "name": "Провести"}]})
+    assert r.status_code == 201 and "кнопка «Провести»" in seen["prompt"] and "4" in seen["prompt"]

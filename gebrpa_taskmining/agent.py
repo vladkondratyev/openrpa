@@ -36,14 +36,44 @@ def login() -> str:
     return user or socket.gethostname()
 
 
+def machine_policy_path() -> Path:
+    """Политика организации на машине: её кладёт администратор (GPO, MDM), пользователь не может ослабить."""
+    if os.environ.get("GEBRPA_TM_POLICY"):
+        return Path(os.environ["GEBRPA_TM_POLICY"])
+    if sys.platform.startswith("win"):
+        return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "GebRPA-TaskMining" / "policy.json"
+    if sys.platform == "darwin":
+        return Path("/Library/Application Support/GebRPA-TaskMining/policy.json")
+    return Path("/etc/gebrpa-taskmining/policy.json")
+
+
+MANAGED_KEYS = ("server", "token", "salt", "policy", "actions", "upload_every", "keep_local_days")
+
+
 # ---------------------------------------------------------------- настройки
 class Config:
-    """config.json в папке агента. Сотрудник и служба ИБ могут открыть его в блокноте."""
+    """config.json в папке агента. Сотрудник и служба ИБ могут открыть его в блокноте.
+    Если на машине есть политика организации (policy.json), её поля главнее пользовательских."""
 
     def __init__(self, folder: Optional[Path] = None) -> None:
         self.dir = Path(folder or default_dir())
         self.path = self.dir / "config.json"
         self.data: Dict[str, Any] = json.loads(self.path.read_text("utf-8")) if self.path.exists() else {}
+        self.managed = False
+        mp = machine_policy_path()
+        if mp.exists():
+            org = json.loads(mp.read_text("utf-8"))
+            self.managed = True
+            if not self.data:  # первый запуск у пользователя: согласие получено письменно, по политике организации
+                self.data = {"salt": org.get("salt") or secrets.token_hex(32),
+                             "salt_source": "organization" if org.get("salt") else "random",
+                             "interval": 2, "consent": {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds"),
+                                                        "mode": "организация (policy.json)"}}
+            self.data.update({k: org[k] for k in MANAGED_KEYS if k in org and k != "salt"})
+            if org.get("salt"):
+                self.data["salt"], self.data["salt_source"] = org["salt"], "organization"
+            if not self.path.exists():
+                self.save()
 
     @property
     def policy(self) -> Policy:
@@ -63,13 +93,13 @@ class Config:
 
     @classmethod
     def create(cls, folder: Optional[Path], server: str, token: str, salt: Optional[str], policy: Policy,
-               upload_every: int = 300, keep_local_days: int = 7) -> "Config":
+               upload_every: int = 300, keep_local_days: int = 7, actions: bool = False) -> "Config":
         c = cls(folder)
         c.data = {"server": server.rstrip("/"), "token": token,
                   # соль от ИБ — позволяет по запросу сотрудника найти его псевдоним; случайная — не позволяет никому
                   "salt": salt or secrets.token_hex(32), "salt_source": "organization" if salt else "random",
                   "policy": policy.to_dict(), "interval": 2, "upload_every": upload_every,
-                  "keep_local_days": keep_local_days,
+                  "keep_local_days": keep_local_days, "actions": bool(actions),
                   "consent": {"at": dt.datetime.now().astimezone().isoformat(timespec="seconds")}}
         c.save()
         return c
@@ -115,6 +145,9 @@ class Collector:
     def flush(self) -> List[Dict[str, Any]]:
         out, self.events = self.events, []
         return out
+
+    def add_action(self, event: Dict[str, Any]) -> None:
+        self.events.append({"user": self.user, **event})
 
 
 # ---------------------------------------------------------------- локальный журнал
@@ -224,20 +257,35 @@ def forget(cfg: Config) -> int:
     return n
 
 
-def run(cfg: Config, once: bool = False) -> int:
+def run(cfg: Config, once: bool = False, stop: Any = None) -> int:
+    """stop — threading.Event: остановить сбор (из окна агента)."""
     pol = cfg.policy
     journal = Journal(cfg.dir, int(cfg.data.get("keep_local_days", 7)))
     print(f"GebRPA Task Mining {__version__}. Записывается только активная программа и замаскированный заголовок окна "
           f"(режим «{pol.title_mode}»), в рабочие часы {pol.work_hours}.\n"
-          f"Клавиши, щелчки, экран, буфер обмена и содержимое документов не собираются. Ваш псевдоним: {cfg.user}.\n"
+          + ("Щелчки — только тип и подпись элемента, без значений полей. " if cfg.data.get("actions") else "Щелчки не собираются. ")
+          + f"Клавиши, экран, буфер обмена и содержимое документов не собираются. Ваш псевдоним: {cfg.user}.\n"
           f"Что отправлено — gebrpa-taskmining show; пауза — gebrpa-taskmining pause 60; остановить — Ctrl+C.",
           flush=True)
     col = Collector(cfg.user, pol, paused=lambda: is_paused(cfg.dir))
+    watcher = None
+    if cfg.data.get("actions"):
+        try:
+            from .actions import ActionWatcher, make_probe
+            watcher = ActionWatcher(make_probe(), pol, current=lambda: col.current, emit=col.add_action)
+            print("Режим действий: роль и подпись элемента, по которому щёлкнули (без значений полей).", flush=True)
+        except Exception as exc:
+            print(f"Режим действий недоступен ({exc}) — собираются только окна.", file=sys.stderr, flush=True)
     every, interval = float(cfg.data.get("upload_every", 300)), float(cfg.data.get("interval", 2))
     last = time.time()
     try:
-        while True:
+        while stop is None or not stop.is_set():
             col.tick()
+            if watcher is not None:  # кнопку мыши опрашиваем чаще, окно — раз в interval
+                until = time.time() + interval
+                while time.time() < until and not (stop is not None and stop.is_set()):
+                    watcher.poll()
+                    time.sleep(0.08)
             if time.time() - last >= every or once:
                 journal.add(col.flush())
                 try:
@@ -247,7 +295,12 @@ def run(cfg: Config, once: bool = False) -> int:
                 last = time.time()
                 if once:
                     return 0
-            time.sleep(interval)
+            if watcher is None:
+                if stop is not None:
+                    stop.wait(interval)
+                else:
+                    time.sleep(interval)
+        raise KeyboardInterrupt
     except KeyboardInterrupt:
         col._close(time.time())
         journal.add(col.flush())

@@ -952,7 +952,8 @@ def test_discovery_analysis(client, monkeypatch):
     assert sorted(pp["apps"]) == ["EXCEL.EXE", "chrome.exe"] and pp["episodes"] >= 6
     assert a["users_count"] == 1 and "users" not in a  # нет времени по сотрудникам
     assert "anna@corp" not in json.dumps(a, ensure_ascii=False)
-    assert a["transitions"][0]["count"] > 0
+    assert a["map"]["edges"][0]["count"] > 0 and len(a["map"]["nodes"]) >= 4
+    assert top["automatability"]["score"] > 50 and top["value"] > 0
 
 
 def test_discovery_permissions_and_erase(client):

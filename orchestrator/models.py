@@ -7,7 +7,7 @@ import os
 from typing import Iterator
 
 from sqlalchemy import (
-    JSON, Boolean, Column, DateTime, ForeignKey, Integer, LargeBinary, String, Text, create_engine,
+    JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text, create_engine,
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
@@ -331,10 +331,26 @@ class DiscoveryEvent(Base):
     duration = Column(Integer, default=0)  # секунд
     app = Column(String(200), default="")
     title = Column(String(300), default="")
+    kind = Column(String(10), default="window")  # window | action (щелчок по элементу)
+    role = Column(String(20), default="")        # для action: button, edit, menuitem…
+    name = Column(String(120), default="")       # для action: подпись элемента после маскирования
+
+
+class DiscoveryLink(Base):
+    """Процесс, созданный из найденной цепочки: база для отчёта «до/после»."""
+    __tablename__ = "discovery_links"
+    id = Column(Integer, primary_key=True)
+    process_id = Column(Integer, index=True, nullable=False)
+    steps = Column(JSON, default=list)
+    baseline_hours = Column(Float, default=0.0)     # часов ручной работы в месяц на момент создания
+    baseline_per_day = Column(Float, default=0.0)
+    avg_seconds = Column(Float, default=0.0)
+    created_at = Column(DateTime, default=utcnow)
 
 
 _MIGRATIONS = {
     "processes": {"minutes_saved": "INTEGER DEFAULT 0"},
+    "discovery_events": {"kind": "VARCHAR(10) DEFAULT 'window'", "role": "VARCHAR(20) DEFAULT ''", "name": "VARCHAR(120) DEFAULT ''"},
     "jobs": {"queue_id": "INTEGER", "started_by": "VARCHAR(200)"},
 }
 
