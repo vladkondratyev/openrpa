@@ -132,7 +132,7 @@ def agent_sync(sid: str, body: SyncIn, wait: float = 1.0) -> Dict[str, Any]:
         return {"commands": [{"id": "gone", "action": "stop"}]}  # сессию закрыли — остановить отладку
     with s.cond:
         s.last_sync = time.time()
-        s.robot_state = body.dict(exclude={"results"})
+        s.robot_state = body.model_dump(exclude={"results"})
         for r in body.results:
             if r.get("id"):
                 s.results[r["id"]] = r
