@@ -1,12 +1,14 @@
 import { useEffect, useState } from "react";
-import { api, can, Me } from "../api";
+import { api, can, fetchBlob, Me } from "../api";
+import { navigate } from "../App";
 
 type Step = { app: string; title: string };
 type Seq = { steps: Step[]; count: number; users: number; avg_seconds: number; per_day: number; hours_per_month: number; suggest: string[] };
 type Ping = { apps: string[]; episodes: number; switches: number; users: number; hours_per_month: number; suggest: string[] };
+type Edge = { from: string; to: string; count: number; users: number };
 type Analysis = {
-  days: number; events: number; observed_days: number; retention_days: number;
-  users: { name: string; hours: number }[]; apps: { app: string; hours: number }[]; sequences: Seq[]; pingpong: Ping[];
+  days: number; events: number; observed_days: number; retention_days: number; users_count: number; k: number; hidden_titles: number;
+  apps: { app: string; hours: number }[]; sequences: Seq[]; pingpong: Ping[]; transitions: Edge[];
 };
 type Roi = { saved_hours_per_month: number; fte: number; monthly_savings: number; one_time_cost: number; first_year: number; payback_months: number | null };
 
@@ -32,6 +34,22 @@ export default function Discovery({ me }: { me: Me | null }) {
     setForm({ ...form, title, hours_per_month: hours });
     document.getElementById("roi")?.scrollIntoView({ behavior: "smooth" });
   };
+  const download = async (fmt: "xes" | "csv") => {
+    try {
+      const url = await fetchBlob(`/api/discovery/export?fmt=${fmt}&days=${days}`);
+      const a = document.createElement("a");
+      a.href = url; a.download = `gebrpa-taskmining.${fmt}`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (e) { setErr((e as Error).message); }
+  };
+  const toProcess = async (s: Seq) => {
+    const name = "Из поиска процессов: " + s.steps.map((x) => x.app.replace(/\.exe$/i, "")).join(" → ");
+    try {
+      const r = await api<{ id: number }>("/api/discovery/draft", { method: "POST",
+        json: { name: name.slice(0, 190), steps: s.steps, hours_per_month: s.hours_per_month, count_per_day: s.per_day, avg_seconds: s.avg_seconds } });
+      navigate(`/designer/${r.id}`);
+    } catch (e) { setErr((e as Error).message); }
+  };
   const num = (k: keyof typeof form, step = 1) => (
     <input type="number" step={step} value={form[k] as number} onChange={(e) => setForm({ ...form, [k]: Number(e.target.value) })} />
   );
@@ -40,21 +58,28 @@ export default function Discovery({ me }: { me: Me | null }) {
     <div className="page">
       <header className="page-head"><h1>Поиск процессов</h1></header>
       <p className="muted lead">
-        Что автоматизировать первым: агент на рабочих местах фиксирует активное приложение и окно (заголовки маскируются —
-        цифры, почта, телефоны, коды), а здесь видны повторяющиеся цепочки действий и «пинг-понг» между программами,
-        с оценкой часов в месяц. Клавиши, щелчки и экран не собираются.
+        Что автоматизировать первым: агент GebRPA Task Mining на рабочих местах фиксирует активную программу и окно,
+        обезличивает их на месте (цифры, ФИО, почта, телефоны, коды, имена файлов), а здесь видны повторяющиеся цепочки
+        действий, «пинг-понг» между программами и карта переходов — с оценкой часов в месяц. Клавиши, щелчки, экран
+        и содержимое документов не собираются; анализируются процессы, а не сотрудники.
       </p>
       <div className="info-box small">
-        Запуск агента — только с письменного согласия сотрудника (152-ФЗ, ТК РФ):{" "}
-        <code>python -m rpa_robot discover --server {window.location.origin} --token &lt;токен робота&gt; --user &lt;метка&gt; --consent</code>.
-        Данные хранятся {data?.retention_days ?? 30} дней (RPA_DISCOVERY_DAYS); в отчётах сотрудники — под псевдонимами.
+        Агент ставится на АРМ отдельно (Python 3.8+, без сторонних пакетов), показывает сотруднику, что собирается, и спрашивает согласие:{" "}
+        <code>python -m gebrpa_taskmining init --server {window.location.origin} --token &lt;RPA_DISCOVERY_TOKEN&gt;</code>, затем{" "}
+        <code>python -m gebrpa_taskmining run</code>. Сотрудник видит всё отправленное (<code>show</code>), ставит паузу и удаляет свои данные (<code>forget</code>).
+        На сервер уходит псевдоним, а не логин; данные хранятся {data?.retention_days ?? 30} дн. (RPA_DISCOVERY_DAYS);
+        окна, которые видели меньше {data?.k ?? 3} сотрудников, скрываются (RPA_DISCOVERY_K). Подробно — docs/task-mining.md.
       </div>
       {err && <div className="error-box">{err}</div>}
       <div className="row">
         <label className="field inline"><span>Период, дней</span><input type="number" min={1} max={90} value={days} onChange={(e) => setDays(Number(e.target.value) || 14)} /></label>
         <label className="field inline"><span>Повторов не меньше</span><input type="number" min={2} value={minCount} onChange={(e) => setMinCount(Number(e.target.value) || 5)} /></label>
         <span className="spacer" />
-        {data && <span className="muted small">{data.events} событий · {data.users.length} сотр. · ~{data.observed_days} дн. наблюдения</span>}
+        {data && <span className="muted small">{data.events} событий · {data.users_count} сотр. · ~{data.observed_days} дн. наблюдения{data.hidden_titles ? ` · скрыто редких окон: ${data.hidden_titles}` : ""}</span>}
+        {data && data.events > 0 && <>
+          <button className="secondary small" onClick={() => download("xes")} title="IEEE XES — для PM4Py, ProM, Apromore">Журнал XES</button>
+          <button className="secondary small" onClick={() => download("csv")}>CSV</button>
+        </>}
       </div>
 
       {data && data.events === 0 && <div className="empty">Данных пока нет — запустите агента на рабочих местах.</div>}
@@ -79,7 +104,10 @@ export default function Discovery({ me }: { me: Me | null }) {
                   <td>{Math.round(s.avg_seconds / 60 * 10) / 10} мин</td>
                   <td><b>{s.hours_per_month}</b></td>
                   <td className="small">{s.suggest.join("; ")}</td>
-                  <td><button className="secondary small" onClick={() => pick(s.steps.map((x) => x.app).join(" → "), s.hours_per_month)}>Экономия</button></td>
+                  <td className="nowrap">
+                    <button className="secondary small" onClick={() => pick(s.steps.map((x) => x.app).join(" → "), s.hours_per_month)}>Экономия</button>{" "}
+                    {can(me, "developer") && <button className="small" onClick={() => toProcess(s)} title="Черновик процесса: по шагу на окно, с подсказкой блоков">В процесс</button>}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -100,6 +128,21 @@ export default function Discovery({ me }: { me: Me | null }) {
                   <td className="small">{p.suggest.join("; ")}</td>
                   <td><button className="secondary small" onClick={() => pick(`${p.apps[0]} ⇄ ${p.apps[1]}`, p.hours_per_month)}>Экономия</button></td>
                 </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+
+      {data && data.transitions.length > 0 && (
+        <section>
+          <h3>Карта переходов</h3>
+          <p className="muted small">Что за чем делают чаще всего (directly-follows graph). Полную карту процесса постройте в PM4Py, ProM или Apromore по журналу XES.</p>
+          <table className="table compact">
+            <thead><tr><th>Откуда</th><th /><th>Куда</th><th>Раз</th><th>Сотр.</th></tr></thead>
+            <tbody>
+              {data.transitions.map((t, i) => (
+                <tr key={i}><td className="small">{t.from}</td><td className="muted">→</td><td className="small">{t.to}</td><td><b>{t.count}</b></td><td>{t.users}</td></tr>
               ))}
             </tbody>
           </table>

@@ -15,6 +15,7 @@ COPY requirements.txt ./
 RUN pip install -r requirements.txt "psycopg[binary]>=3.1"
 COPY rpa_engine ./rpa_engine
 COPY rpa_robot ./rpa_robot
+COPY gebrpa_taskmining ./gebrpa_taskmining
 COPY orchestrator ./orchestrator
 COPY templates ./templates
 COPY examples ./examples

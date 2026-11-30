@@ -81,7 +81,7 @@ def main() -> int:
     dis = sub.add_parser("discover", help="поиск процессов для автоматизации: сбор активных окон (только с согласия)")
     dis.add_argument("--server", default=os.environ.get("RPA_SERVER", "http://localhost:8000"))
     dis.add_argument("--token", default=os.environ.get("RPA_TOKEN", ""))
-    dis.add_argument("--user", required=True, help="метка сотрудника или рабочего места (в отчётах — псевдоним)")
+    dis.add_argument("--user", help="не используется: на сервер уходит псевдоним (см. python -m gebrpa_taskmining)")
     dis.add_argument("--consent", action="store_true",
                      help="подтверждаю, что у сотрудника есть письменное согласие на сбор (обязательно)")
 

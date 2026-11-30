@@ -897,10 +897,11 @@ def test_mask_title():
 
 
 def test_collector_merges_and_idles():
-    from rpa_robot.discovery import Collector
+    from rpa_robot.discovery import Collector, Policy
     seq = iter([("excel", "a.xlsx")] * 3 + [("chrome", "Банк")] * 2 + [("chrome", "Банк")])
     clock = iter([0, 2, 4, 6, 8, 1000])
-    col = Collector("u", probe=lambda: next(seq), clock=lambda: next(clock), idle_after=300)
+    col = Collector("u", Policy(title_mode="masked", work_hours="", workdays=list(range(1, 8))),
+                    probe=lambda: next(seq), clock=lambda: next(clock), idle_after=300)
     for _ in range(6):
         col.tick()
     ev = col.flush()
@@ -937,7 +938,8 @@ def _synthetic_events(user="anna@corp"):
     return ev
 
 
-def test_discovery_analysis(client):
+def test_discovery_analysis(client, monkeypatch):
+    monkeypatch.setenv("RPA_DISCOVERY_K", "1")
     client.delete("/api/discovery/events")
     r = client.post("/api/discovery/events", json={"events": _synthetic_events()})
     assert r.status_code == 200 and r.json()["accepted"] > 0
@@ -948,10 +950,9 @@ def test_discovery_analysis(client):
     assert any("1С" in s for s in top["suggest"]) and any("Excel" in s for s in top["suggest"])
     pp = a["pingpong"][0]
     assert sorted(pp["apps"]) == ["EXCEL.EXE", "chrome.exe"] and pp["episodes"] >= 6
-    assert a["users"][0]["name"] == "Сотрудник 1"  # псевдоним, не «anna@corp»
+    assert a["users_count"] == 1 and "users" not in a  # нет времени по сотрудникам
     assert "anna@corp" not in json.dumps(a, ensure_ascii=False)
-    revealed = client.get("/api/discovery/analysis?days=7&reveal=true").json()
-    assert revealed["users"][0]["name"] == "anna@corp"
+    assert a["transitions"][0]["count"] > 0
 
 
 def test_discovery_permissions_and_erase(client):
@@ -959,7 +960,6 @@ def test_discovery_permissions_and_erase(client):
     tok = client.post("/api/auth/login", json={"username": "disc-dev", "password": "pass-12345"}, headers={}).json()["token"]
     h = {"Authorization": f"Bearer {tok}"}
     assert client.get("/api/discovery/analysis", headers=h).status_code == 200
-    assert client.get("/api/discovery/analysis?reveal=true", headers=h).status_code == 403
     assert client.post("/api/discovery/events", json={"events": []}, headers=h).status_code == 403  # приём — токен робота
     client.post("/api/discovery/events", json={"events": _synthetic_events("boris")[:5]})
     assert client.delete("/api/discovery/events?user=boris").json()["deleted"] == 5

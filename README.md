@@ -8,7 +8,7 @@
 
 Визуальный дизайнер с отладчиком (и на роботе) · 137 готовых блоков · 43 шаблона (30 для банка) · задачи сотрудникам · триггеры · свой OCR ·
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
-SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · поиск процессов и ROI · бесплатно, MIT
+SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
 [Сайт](https://gebrpa.ru) · [Видеоурок](https://gebrpa.ru/#video) · [Скачать 0.4.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
@@ -60,7 +60,7 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · по
 | 🤝 **MCP-сервер** | `/mcp` (Streamable HTTP) и `mcp-stdio`: процессы, запуски, роботы и очереди как инструменты для Claude, GigaChat/YandexGPT-ассистентов и IDE; права по роли, аудит — [docs/mcp.md](docs/mcp.md) |
 | 📨 **ЭДО и MAX** | Контур.Диадок (OpenID Connect, ротация токена на оркестраторе), Saby/СБИС (JSON-RPC), мессенджер MAX: файлы, кнопки и ожидание решения — [docs/edo-max.md](docs/edo-max.md) |
 | 🎬 **Видеозапись запусков** | Браузер (Playwright) и весь экран (ffmpeg); только неудачные или все запуски; плеер в карточке запуска — [docs/video-recording.md](docs/video-recording.md) |
-| 🧭 **Поиск процессов** | Агент на рабочем месте (с согласия, маскирование заголовков): повторяющиеся цепочки действий, «пинг-понг» между программами, часы в месяц; калькулятор окупаемости — [docs/process-discovery.md](docs/process-discovery.md) |
+| 🧭 **Task Mining** | Отдельный агент на АРМ без сторонних зависимостей: обезличивание на месте (ФИО, номера, суммы, файлы), псевдоним вместо логина, k-анонимность на сервере, журнал отправленного у сотрудника. Цепочки действий, «пинг-понг», карта переходов, выгрузка XES/CSV для PM4Py и ProM, кнопка «В процесс» — черновик робота; калькулятор окупаемости — [docs/task-mining.md](docs/task-mining.md) |
 | 🛒 **Маркетплейс блоков** | Каталог пакетов, установка администратором с проверкой SHA-256, роботы получают пакеты сами — [marketplace/](marketplace/README.md) |
 | 🏦 **Банк** | Курсы и ключевая ставка ЦБ РФ, формат 1CClientBankExchange (чтение выписок и формирование платёжек), контрольные суммы ИНН/СНИЛС/ОГРН и ключ счёта по БИК, сумма прописью, ЕГРЮЛ/ЕГРИП, Контур.Фокус, СПАРК, СМЭВ 3 через адаптер, скрининг по перечням 115-ФЗ |
 | 🔏 **Криптография** | Подпись и проверка ЭП ГОСТ Р 34.10-2012 и хэш «Стрибог» через КриптоПро CSP, HTTP-запросы по ГОСТ-TLS, секреты из HashiCorp Vault (токен или AppRole) |
@@ -105,7 +105,7 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · по
 - **Kubernetes**: Helm-чарт; образы оркестратора и робота в GitHub Container Registry; CI с проверкой чарта.
 - **Маркетплейс блоков**: каталог, установка с проверкой SHA-256, раздача роботам; первые пакеты — транслитерация ФИО (ICAO) и QR для оплаты (ГОСТ Р 56042).
 - **ЭДО и мессенджер**: Контур.Диадок, Saby (СБИС), MAX с кнопками согласования.
-- **Поиск процессов для автоматизации** и **калькулятор окупаемости**.
+- **Task Mining**: что автоматизировать первым — по обезличенным данным с рабочих мест, с картой переходов, выгрузкой XES/CSV, черновиком робота и **калькулятором окупаемости**.
 - **Фоновые роботы на ВМ Windows**: автовход, возврат RDP-сессии на консоль, метка `desktop`.
 - **Процесс по описанию на YandexGPT** стал надёжнее: правила и пример для модели, проверка смысловых ошибок и автоисправление, читаемая раскладка схемы.
 - Название в интерфейсе — **GebRPA**.
@@ -365,7 +365,9 @@ python -m rpa_robot agent --server http://<оркестратор>:8000 --name r
 | `RPA_OIDC_ISSUER`, `RPA_OIDC_CLIENT_ID`, `RPA_OIDC_ROLES`, `RPA_SAML_IDP_METADATA`… | Корпоративный вход — [docs/sso.md](docs/sso.md) |
 | `RPA_SIEM_URL`, `RPA_SIEM_FORMAT`, `RPA_METRICS_TOKEN` | Аудит в SIEM и доступ Prometheus — [docs/observability.md](docs/observability.md) |
 | `RPA_MARKETPLACE_URL` | Каталог пакетов блоков (по умолчанию gebrpa.ru) |
-| `RPA_DISCOVERY_DAYS` | Срок хранения данных поиска процессов (30 дней) |
+| `RPA_DISCOVERY_DAYS` | Срок хранения данных Task Mining (30 дней) |
+| `RPA_DISCOVERY_TOKEN` | Отдельный токен агентов Task Mining: только отправка событий |
+| `RPA_DISCOVERY_K` | k-анонимность: окна, которые видели меньше k сотрудников, скрываются (3) |
 | `RPA_VIDEO_MAX_MB`, `RPA_FFMPEG` | Видеозапись запусков |
 | `RPA_PUBLIC_URL` | Адрес интерфейса для ссылок в уведомлениях |
 | `RPA_HOUR_COST` | Стоимость часа сотрудника для расчёта экономии в рублях |
@@ -382,7 +384,7 @@ python -m rpa_robot record https://portal.example.com --out p.json  # рекор
 python -m rpa_robot record-desktop --out p.json                     # рекордер окон Windows (стоп — Ctrl+Shift+Q)
 python -m rpa_robot inspect --app Calculator                        # элементы окна и готовые селекторы
 python -m rpa_robot session setup --user robot01 …                  # ВМ Windows: автовход и живой рабочий стол
-python -m rpa_robot discover --user anna --consent …                # поиск процессов (только с согласия сотрудника)
+python -m gebrpa_taskmining init --server … --token …              # Task Mining на АРМ: покажет, что собирается, и спросит согласие
 python -m orchestrator export ./processes --git                     # процессы в Git
 python -m orchestrator mcp-stdio --server https://rpa… --token …    # MCP для Claude Desktop и других клиентов
 ```
