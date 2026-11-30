@@ -15,6 +15,7 @@ type Queue = {
   robot_tags: string[];
   counts: Record<string, number>;
   overdue: number;
+  forecast?: { pending: number; rate_per_min: number | null; eta_minutes: number | null; deadline: string | null; at_risk: boolean; need_parallel: number | null } | null;
 };
 type Item = {
   id: number;
@@ -85,6 +86,12 @@ export default function Queues({ queueId }: { queueId?: number }) {
                 <td>
                   {q.sla_minutes ? `${q.sla_minutes} мин` : "—"}
                   {q.overdue > 0 && <span className="badge status-failed"> просрочено {q.overdue}</span>}
+                  {q.forecast && (
+                    <div className="small">
+                      {q.forecast.eta_minutes !== null ? `опустеет через ~${q.forecast.eta_minutes} мин` : "ещё нет скорости"}
+                      {q.forecast.at_risk && <div className="sla-risk">не успеет к сроку{q.forecast.need_parallel ? ` — нужно роботов: ${q.forecast.need_parallel}` : ""}</div>}
+                    </div>
+                  )}
                 </td>
                 <td className="small">{q.process_name ? `${q.process_name} ×${q.max_parallel}` : "—"}</td>
                 <td className="actions" onClick={(e) => e.stopPropagation()}>

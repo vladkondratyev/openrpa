@@ -240,7 +240,45 @@ def queue_out(q: WorkQueue, db: Session) -> Dict[str, Any]:
     return {"id": q.id, "name": q.name, "description": q.description, "max_retries": q.max_retries,
             "sla_minutes": q.sla_minutes, "process_id": q.process_id, "process_name": p.name if p else None,
             "max_parallel": q.max_parallel, "robot_tags": q.robot_tags or [],
-            "counts": {k: counts.get(k, 0) for k in ("new", "in_progress", "done", "failed")}, "overdue": overdue}
+            "counts": {k: counts.get(k, 0) for k in ("new", "in_progress", "done", "failed")}, "overdue": overdue,
+            "forecast": queue_forecast(q, db, counts)}
+
+
+def queue_forecast(q: WorkQueue, db: Session, counts: Dict[str, int], now: Optional[dt.datetime] = None) -> Optional[Dict[str, Any]]:
+    """Успеет ли очередь к сроку: скорость за последние 30 минут → когда опустеет, сколько роботов нужно."""
+    import math
+
+    pending = (counts.get("new") or 0) + (counts.get("in_progress") or 0)
+    if not pending:
+        return None
+    now = now or utcnow()
+    recent = db.execute(select(QueueItem.started_at, QueueItem.finished_at).where(
+        QueueItem.queue_id == q.id, QueueItem.status.in_(("done", "failed")),
+        QueueItem.finished_at >= now - dt.timedelta(minutes=30))).all()
+    rate = None
+    if recent:
+        first = min((s or f) for s, f in recent)
+        rate = len(recent) / max(0.5, (now - first).total_seconds() / 60)  # элементов в минуту
+    active = db.scalar(select(func.count()).select_from(Job).where(
+        Job.queue_id == q.id, Job.status.in_(("queued", "running")))) or 0
+    oldest = db.scalar(select(func.min(QueueItem.created_at)).where(QueueItem.queue_id == q.id, QueueItem.status == "new"))
+    soonest = db.scalar(select(func.min(QueueItem.deadline)).where(
+        QueueItem.queue_id == q.id, QueueItem.status.in_(("new", "in_progress")), QueueItem.deadline.isnot(None)))
+    candidates = [d for d in (soonest, oldest + dt.timedelta(minutes=q.sla_minutes) if (oldest and q.sla_minutes) else None) if d]
+    deadline = min(candidates) if candidates else None
+    eta = pending / rate if rate else None
+    out: Dict[str, Any] = {"pending": pending, "rate_per_min": round(rate, 2) if rate else None,
+                           "eta_minutes": round(eta, 1) if eta is not None else None, "deadline": iso(deadline),
+                           "at_risk": False, "need_parallel": None, "active": active}
+    if deadline is not None:
+        left = (deadline - now).total_seconds() / 60
+        if left <= 0:
+            out["at_risk"] = True
+        elif eta is not None and eta > left:
+            out["at_risk"] = True
+            per_robot = rate / max(1, active or q.max_parallel or 1)
+            out["need_parallel"] = math.ceil(pending / (per_robot * left)) if per_robot else None
+    return out
 
 
 def item_out(i: QueueItem) -> Dict[str, Any]:

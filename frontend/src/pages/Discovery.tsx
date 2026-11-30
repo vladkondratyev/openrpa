@@ -18,7 +18,7 @@ type Analysis = {
 type Variant = { steps: string[]; count: number; share: number; avg_seconds: number; extra: string[]; missing: string[]; main: boolean };
 type Variants = { instances: number; variants: number; avg_seconds: number; rows: Variant[] };
 type Impact = { process_id: number; process: string; created_at: string; first_run: string | null; runs: number;
-  before_hours: number; after_hours: number | null; robot_hours: number; change: number | null };
+  before_hours: number; after_hours: number | null; robot_hours: number; change: number | null; drift?: boolean };
 type Roi = { saved_hours_per_month: number; fte: number; monthly_savings: number; one_time_cost: number; first_year: number; payback_months: number | null };
 
 const rub = (n: number) => n.toLocaleString("ru-RU") + " ₽";
@@ -217,7 +217,8 @@ export default function Discovery({ me }: { me: Me | null }) {
                   <td className="small">{new Date(x.created_at).toLocaleDateString("ru-RU")}</td>
                   <td>{x.runs}</td><td>{x.before_hours}</td>
                   <td>{x.after_hours ?? <span className="muted small">{x.runs ? "мало данных" : "ждём запусков"}</span>}</td>
-                  <td>{x.change !== null ? <b className={x.change <= 0 ? "pos" : "neg"}>{x.change > 0 ? "+" : ""}{x.change}%</b> : "—"}</td>
+                  <td>{x.change !== null ? <b className={x.change <= 0 ? "pos" : "neg"}>{x.change > 0 ? "+" : ""}{x.change}%</b> : "—"}
+                    {x.drift && <div className="sla-risk small" title="Робот работает, но сотрудники по-прежнему делают эту цепочку руками: проверьте, все ли случаи робот покрывает">⚠ ручная работа вернулась</div>}</td>
                   <td>{x.robot_hours}</td>
                 </tr>
               ))}

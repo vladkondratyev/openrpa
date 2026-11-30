@@ -725,6 +725,9 @@ def chain_hours(sess: List[List[Tuple[Step, int, str]]], chain: List[Step], obse
     return n, round(avg * per_day * WORKDAYS_PER_MONTH / 3600, 1)
 
 
+DRIFT_SHARE = float(os.environ.get("RPA_DISCOVERY_DRIFT", "0.5") or 0.5)
+
+
 @router.get("/api/discovery/impact")
 def impact(db: Session = Depends(get_session), who: Principal = Depends(DEVELOP)) -> List[Dict[str, Any]]:
     """Процессы из «Поиска процессов»: сколько ручной работы было, сколько осталось, сколько сделал робот."""
@@ -749,7 +752,9 @@ def impact(db: Session = Depends(get_session), who: Principal = Depends(DEVELOP)
                     "first_run": _iso(first_run) if first_run else None, "runs": len(runs),
                     "before_hours": ln.baseline_hours, "after_hours": after, "events_after": seen,
                     "robot_hours": robot_hours,
-                    "change": round(100 * (after - ln.baseline_hours) / ln.baseline_hours) if after is not None and ln.baseline_hours else None})
+                    "change": round(100 * (after - ln.baseline_hours) / ln.baseline_hours) if after is not None and ln.baseline_hours else None,
+                    # контроль после внедрения: робот работает, а люди по-прежнему делают цепочку руками
+                    "drift": bool(after is not None and runs and ln.baseline_hours and after >= DRIFT_SHARE * ln.baseline_hours)})
     return out
 
 
