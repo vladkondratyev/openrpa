@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://rpa.qso-log.ru) · [Видеоуроки](https://rpa.qso-log.ru/#video) · [Скачать 0.9.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://rpa.qso-log.ru) · [Видеоуроки](https://rpa.qso-log.ru/#video) · [Скачать 0.10.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -95,7 +95,14 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 </tr>
 </table>
 
-## 🆕 Что нового в 0.9 — по шесть шаблонов на отрасль
+## 🆕 Что нового в 0.10 — новое имя: GebRPA
+
+Проект переименован из GebRPA в **GebRPA**, репозиторий — [vladkondratyev/gebrpa](https://github.com/vladkondratyev/gebrpa).
+Новое имя теперь везде: модуль `gebrpa_taskmining`, Helm-чарт `deploy/helm/gebrpa`, метрики `gebrpa_*`, образы
+`ghcr.io/vladkondratyev/gebrpa-*`, переменные `GEBRPA_*`, папки агента `GebRPA-TaskMining`, задания планировщика «GebRPA …».
+Резервные копии, снятые в 0.8–0.9, восстанавливаются без изменений. Что поменять при обновлении — в [описании релиза](https://github.com/vladkondratyev/gebrpa/releases/tag/v0.10.0).
+
+## Что нового в 0.9 — по шесть шаблонов на отрасль
 
 36 новых шаблонов: теперь в каждой из девяти отраслей по 6 сценариев для самых частых процессов — разноска страховых премий, агентские комиссии, бордеро; выгрузка остатков на маркетплейсы, сверка цен, анализ возвратов, эффект промо; сверка счетов перевозчиков, проверка накладных, загрузка машин, сроки документов автопарка; потребность в материалах, сроки поставок, брак, плановое ТО; разноска платежей ЖКХ, проверка начислений, аварийные заявки, уведомления об отключениях; сверка с биллингом, подключения, перенос номера, должники; реестры ОМС, гарантийные письма ДМС, неявки, склад лекарств; межведомственные запросы, контракты 44-ФЗ, комплектность заявлений, свод отчётов; акты сверки, дебиторка, авансовые отчёты, испытательный срок. Почему выбраны именно эти процессы — [docs/industry-processes.md](docs/industry-processes.md).
 
@@ -371,7 +378,7 @@ docker compose up -d
 Архив с собранным интерфейсом — в [Releases](https://github.com/vladkondratyev/gebrpa/releases/latest), Node.js не нужен.
 
 ```bash
-unzip gebrpa-0.9.0.zip && cd gebrpa-0.9.0
+unzip gebrpa-0.10.0.zip && cd gebrpa-0.10.0
 python3 -m venv .venv && source .venv/bin/activate        # Windows: py -m venv .venv; .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 pip install -r requirements-extra.txt                      # OCR, Citrix, PDF/Word, Claude, LDAP — по желанию

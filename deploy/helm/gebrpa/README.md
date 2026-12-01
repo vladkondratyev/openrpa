@@ -40,8 +40,8 @@ kubectl -n rpa get secret rpa-gebrpa -o jsonpath='{.data.RPA_TOKEN}' | base64 -d
 `ghcr.io/vladkondratyev/gebrpa-orchestrator` и `ghcr.io/vladkondratyev/gebrpa-robot` собирает GitHub Actions при выпуске версии (`.github/workflows/docker.yml`). Свой реестр:
 
 ```bash
-docker build --target orchestrator -t registry.company.ru/gebrpa-orchestrator:0.9.0 .
-docker build --target robot        -t registry.company.ru/gebrpa-robot:0.9.0 .
+docker build --target orchestrator -t registry.company.ru/gebrpa-orchestrator:0.10.0 .
+docker build --target robot        -t registry.company.ru/gebrpa-robot:0.10.0 .
 helm install rpa ./deploy/helm/gebrpa --set image.orchestrator=registry.company.ru/gebrpa-orchestrator \
   --set image.robot=registry.company.ru/gebrpa-robot
 ```
