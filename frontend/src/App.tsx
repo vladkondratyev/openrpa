@@ -149,7 +149,7 @@ export default function App() {
         <a className="brand" href="#/processes">
           <Logo size={30} />
           <span>
-            Open<span className="brand-mark">RPA</span>
+            Geb<span className="brand-mark">RPA</span>
           </span>
         </a>
         <nav>
