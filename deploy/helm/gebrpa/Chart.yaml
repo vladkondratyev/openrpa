@@ -4,7 +4,7 @@ description: "GebRPA — open-source RPA-платформа: оркестрат�
 type: application
 version: 0.9.0
 appVersion: "0.9.0"
-home: https://gebrpa.ru
+home: https://rpa.qso-log.ru
 sources: [https://github.com/vladkondratyev/gebrpa]
 keywords: [rpa, automation, robots, orchestrator]
 maintainers:

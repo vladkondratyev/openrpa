@@ -39,6 +39,7 @@ from .security import ADMIN, Principal, audit, decrypt, encrypt
 
 router = APIRouter()
 FORMAT, FORMAT_VERSION = "gebrpa-backup", 1
+OLD_FORMATS = ("gebrpa-backup",)  # копии, снятые до переименования в GebRPA (0.8–0.9)
 ITERATIONS = 390_000
 
 
@@ -121,7 +122,7 @@ def restore_backup(db: Session, archive: bytes, passphrase: str = "", overwrite_
             data = json.loads(z.read("backup.json"))
     except (zipfile.BadZipFile, KeyError, ValueError):
         raise HTTPException(422, "Это не резервная копия GebRPA") from None
-    if manifest.get("format") != FORMAT or manifest.get("format_version", 0) > FORMAT_VERSION:
+    if manifest.get("format") not in (FORMAT, *OLD_FORMATS) or manifest.get("format_version", 0) > FORMAT_VERSION:
         raise HTTPException(422, "Неизвестный формат резервной копии")
     f = None
     if data.get("secrets"):

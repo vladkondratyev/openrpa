@@ -1,6 +1,6 @@
 """Собирает каталог маркетплейса блоков: marketplace/index.json из marketplace/packages/*.py.
 
-  python tools/build_marketplace.py            # → marketplace/index.json (публикуется на gebrpa.ru/marketplace/)
+  python tools/build_marketplace.py            # → marketplace/index.json (публикуется на rpa.qso-log.ru/marketplace/)
 
 Метаданные пакета — словарь PACKAGE в модуле (name, version, title, requirements) и его docstring (описание).
 Блоки и SHA-256 вычисляются: модуль загружается в реестр движка.

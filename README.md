@@ -10,7 +10,7 @@
 YandexGPT, GigaChat, Claude и локальные модели · MCP для ИИ-ассистентов · Диадок, СБИС, MAX · Citrix и десктоп с рекордером ·
 SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task Mining без персональных данных и ROI · бесплатно, MIT
 
-[Сайт](https://gebrpa.ru) · [Видеоуроки](https://gebrpa.ru/#video) · [Скачать 0.9.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
+[Сайт](https://rpa.qso-log.ru) · [Видеоуроки](https://rpa.qso-log.ru/#video) · [Скачать 0.9.0](https://github.com/vladkondratyev/gebrpa/releases/latest) · [Установка](#-установка) · [Скриншоты всех разделов](#-интерфейс-все-разделы) · [Шаблоны](#-шаблоны) · [Возможности](#-возможности)
 
 ![Python](https://img.shields.io/badge/Python-3.9+-3776AB?logo=python&logoColor=white)
 ![React](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)
@@ -101,7 +101,7 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 
 ## Что нового в 0.8.1 — отраслевые шаблоны
 
-18 новых шаблонов для девяти отраслей — страхование, ритейл и маркетплейсы, логистика, производство, энергетика и ЖКХ, телеком, здравоохранение, госсектор, бухгалтерия и HR (по два базовых сценария на направление, каждый с автотестом). В галерее «Шаблоны» — фильтр по отрасли. Отраслевые страницы — [gebrpa.ru/#industries](https://gebrpa.ru/#industries).
+18 новых шаблонов для девяти отраслей — страхование, ритейл и маркетплейсы, логистика, производство, энергетика и ЖКХ, телеком, здравоохранение, госсектор, бухгалтерия и HR (по два базовых сценария на направление, каждый с автотестом). В галерее «Шаблоны» — фильтр по отрасли. Отраслевые страницы — [rpa.qso-log.ru/#industries](https://rpa.qso-log.ru/#industries).
 
 ## Что нового в 0.8 — промышленная эксплуатация
 
@@ -130,7 +130,7 @@ SSO, SIEM, Prometheus, Kubernetes · маркетплейс блоков · Task
 
 - **Task Mining** — отдельный агент на рабочих местах ([docs/task-mining.md](docs/task-mining.md)): обезличивание на компьютере сотрудника (ФИО, номера, суммы, почта, имена файлов), псевдоним вместо логина, k-анонимность на сервере, отдельный токен только для отправки событий; сотрудник видит всё отправленное, ставит паузу и удаляет свои данные. Карта переходов, выгрузка журнала XES/CSV для PM4Py и ProM, кнопка «В процесс» — черновик робота из найденной цепочки. Без сторонних зависимостей, один файл `.pyz`.
 - **Самовосстановление** находит поля по подписи `<label>` — переименованные при редизайне поля ввода больше не ломают робота.
-- **Видеоуроки** на [gebrpa.ru](https://gebrpa.ru/#video): установка за 5 минут, первый робот за 60 секунд, самовосстановление.
+- **Видеоуроки** на [rpa.qso-log.ru](https://rpa.qso-log.ru/#video): установка за 5 минут, первый робот за 60 секунд, самовосстановление.
 
 ## Что нового в 0.4
 
@@ -401,7 +401,7 @@ python -m rpa_robot agent --server http://<оркестратор>:8000 --name r
 | `RPA_NOTIFY_TELEGRAM_TOKEN`, `RPA_NOTIFY_TELEGRAM_CHAT`, `RPA_NOTIFY_MAX_TOKEN`, `RPA_NOTIFY_MAX_CHAT`, `RPA_NOTIFY_WEBHOOK` | Уведомления о сбоях процессов |
 | `RPA_OIDC_ISSUER`, `RPA_OIDC_CLIENT_ID`, `RPA_OIDC_ROLES`, `RPA_SAML_IDP_METADATA`… | Корпоративный вход — [docs/sso.md](docs/sso.md) |
 | `RPA_SIEM_URL`, `RPA_SIEM_FORMAT`, `RPA_METRICS_TOKEN` | Аудит в SIEM и доступ Prometheus — [docs/observability.md](docs/observability.md) |
-| `RPA_MARKETPLACE_URL` | Каталог пакетов блоков (по умолчанию gebrpa.ru) |
+| `RPA_MARKETPLACE_URL` | Каталог пакетов блоков (по умолчанию rpa.qso-log.ru) |
 | `RPA_FOUR_EYES` | Подтверждение выкладки другим разработчиком: `prod` (по умолчанию), `all`, `off` |
 | `RPA_PROMOTE_VIA_TEST` | `1` — в прод только версия из теста |
 | `RPA_PII_MASK` | Маскирование ПДн в журналах: `logs` (по умолчанию), `strict` (+ФИО), `off` |
