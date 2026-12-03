@@ -199,13 +199,22 @@ def _key_material() -> bytes:
     return key
 
 
+_LEGACY_SALT_HEX = "7270612d766962652d73747564696f3a"
+
+
 def fernet() -> Any:
     global _fernet
     if _fernet is None:
-        from cryptography.fernet import Fernet
+        from cryptography.fernet import Fernet, MultiFernet
 
-        digest = hashlib.sha256(b"gebrpa:" + _key_material()).digest()
-        _fernet = Fernet(base64.urlsafe_b64encode(digest))
+        material = _key_material()
+
+        def key(salt: bytes) -> Fernet:
+            return Fernet(base64.urlsafe_b64encode(hashlib.sha256(salt + material).digest()))
+
+        # Новые секреты шифруются первым ключом; второй — соль версий до 0.11, чтобы секреты,
+        # сохранённые ими, по-прежнему расшифровывались (перешифруются при следующем сохранении).
+        _fernet = MultiFernet([key(b"gebrpa:"), key(bytes.fromhex(_LEGACY_SALT_HEX))])
     return _fernet
 
 

@@ -4,7 +4,7 @@
 в оркестраторе (чтобы блоки появились в дизайнере) и на роботах. Поэтому ставит пакеты только
 администратор, из каталога — с проверкой контрольной суммы, всё пишется в аудит.
 
-  RPA_MARKETPLACE_URL=https://rpa.qso-log.ru/marketplace/index.json   (по умолчанию; свой корпоративный каталог —
+  RPA_MARKETPLACE_URL=https://gebrpa.ru/marketplace/index.json   (по умолчанию; свой корпоративный каталог —
                                                                   любой JSON того же формата)
 
 Формат каталога: {"packages": [{"name", "version", "title", "description", "author", "license",
@@ -32,7 +32,7 @@ from .security import ADMIN, ROBOT, VIEW, Principal, audit
 
 log = logging.getLogger("rpa.marketplace")
 router = APIRouter()
-DEFAULT_INDEX = "https://rpa.qso-log.ru/marketplace/index.json"
+DEFAULT_INDEX = "https://gebrpa.ru/marketplace/index.json"
 _index_cache: Dict[str, Any] = {}
 
 

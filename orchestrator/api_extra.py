@@ -717,7 +717,7 @@ def _free_name(db: Session, name: str) -> str:
     return candidate
 
 
-# ================================================================ процесс по описанию 
+# ================================================================ процесс по описанию
 class DescribeIn(BaseModel):
     prompt: str = Field(min_length=5)
     connection: Optional[str] = None

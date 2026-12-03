@@ -47,7 +47,6 @@ pre { margin: 0; white-space: pre-wrap; word-break: break-word; }
 }
 .brand { font-weight: 700; font-size: 15px; color: #fff; padding: 2px 6px 14px; display: flex; align-items: center; gap: 8px; line-height: 1.15; }
 .brand:hover { text-decoration: none; }
-.brand-mark { color: #a5b4fc; }
 .sidebar { overflow-y: auto; width: 210px; }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
 .nav-group { display: flex; flex-direction: column; gap: 1px; margin-bottom: 10px; }
@@ -215,7 +214,6 @@ select.auto, input.auto { width: auto; }
 .login-backdrop { background: radial-gradient(circle at 30% 20%, #312e81, #0f172a 70%); }
 .login { width: 380px; }
 .login-logo { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 8px; }
-.login-logo h3 { margin: 0; }
 .versions { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
 .table.compact td { padding: 5px 8px; }
 
@@ -381,3 +379,5 @@ label.button { cursor: pointer; display: inline-flex; align-items: center; }
 .env-dev { background: #e0e7ff; color: #3730a3; } .env-test { background: #fef3c7; color: #92400e; } .env-prod { background: #dcfce7; color: #166534; }
 .envs { border: 1px solid var(--border, #e2e8f0); border-radius: 10px; padding: 10px 12px; margin: 6px 0 12px; display: flex; flex-direction: column; gap: 6px; }
 .sla-risk { color: #b91c1c; font-weight: 700; }
+
+.login-wordmark { display: flex; justify-content: center; margin-top: 10px; }

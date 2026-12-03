@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, can, Me, ROLE_LABEL, setToken, setUnauthorizedHandler } from "./api";
-import { Logo } from "./components";
+import { Logo, Wordmark } from "./components";
 import Analytics from "./pages/Analytics";
 import Audit from "./pages/Audit";
 import Designer from "./pages/Designer";
@@ -148,9 +148,7 @@ export default function App() {
       <aside className="sidebar">
         <a className="brand" href="#/processes">
           <Logo size={30} />
-          <span>
-            Geb<span className="brand-mark">RPA</span>
-          </span>
+          <Wordmark height={17} />
         </a>
         <nav>
           {NAV.map((g) => (
@@ -229,7 +227,7 @@ function LoginDialog({ onDone, onCancel }: { onDone: () => void; onCancel: () =>
       <form className="modal login" onSubmit={submit}>
         <div className="login-logo">
           <Logo size={64} />
-          <h3>GebRPA</h3>
+          <div className="login-wordmark"><Wordmark height={24} light /></div>
         </div>
         {sso.length > 0 && (
           <div className="sso-buttons">
