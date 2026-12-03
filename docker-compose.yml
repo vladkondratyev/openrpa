@@ -1,5 +1,6 @@
 # Быстрый старт:  RPA_TOKEN=$(openssl rand -hex 24) docker compose up -d
 # Интерфейс: http://localhost:8000  (вход по RPA_TOKEN, затем создайте пользователей)
+name: gebrpa   # имя проекта не зависит от названия папки (gebrpa-X.Y.Z)
 services:
   db:
     image: postgres:16-alpine
